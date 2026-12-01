@@ -12,6 +12,10 @@ main.py — точка входа и смоук-тесты Спринта 1 File
     python main.py demo                       — самопроверка ядра (PDF/изображения/OCR)
     python main.py ocr <файл> [--lang ru+en] [--out txt|docx|searchable_pdf]
                                               — распознать скан/фото
+    python main.py convert-media <файл> --to mp3|mp4|webm|gif|...
+                                              — видео/аудио через FFmpeg
+    python main.py convert-doc <файл> --to docx|html|md|epub|...
+                                              — документы через Pandoc
     python main.py version                    — версия и текущий спринт
 """
 from __future__ import annotations
@@ -26,6 +30,13 @@ from pathlib import Path
 import config
 import fitz
 from engineManager import MODULES, PLATFORM, engine_manager
+from cliRunner import (
+    CliError,
+    DOC_OUTPUT,
+    MEDIA_TARGETS,
+    convert_document,
+    convert_media,
+)
 from core import (
     NeedsModuleError,
     compress_pdf,
@@ -83,6 +94,32 @@ def _cli_progress(task) -> None:
     print(f"\r  [{percent}] {task.state:<12} {task.message}", end="", flush=True)
 
 
+def _cli_task_progress(task) -> None:
+    """Отображение CliTask (FFmpeg/Pandoc) в консоли."""
+    percent = f"{task.percent:5.1f}%" if task.percent is not None else "  ... "
+    speed = f" | {task.speed}" if task.speed else ""
+    print(f"\r  [{percent}] {task.state:<9} {task.message}{speed}   ",
+          end="", flush=True)
+
+
+def _offer_module_install(module_key: str) -> bool:
+    """
+    Сценарий модального окна Спринта 3 в консоли: предложить докачать
+    модуль одним подтверждением и сразу продолжить обработку.
+    """
+    info = engine_manager.describe_missing(module_key)
+    print(f"\n  {info['message']}")
+    if sys.stdin.isatty():
+        answer = input("  Скачать сейчас? [y/N]: ").strip().lower()
+        if answer in {"y", "yes", "д", "да"}:
+            task = engine_manager.ensure(module_key, progress_cb=_cli_progress,
+                                         wait=True)
+            print()
+            return task.ok
+    print(f"  Запустите: python main.py ensure {module_key}")
+    return False
+
+
 def cmd_ensure(args) -> int:
     task = engine_manager.ensure(args.module, progress_cb=_cli_progress,
                                  wait=True, force=args.force)
@@ -121,6 +158,41 @@ def cmd_ocr(args, _retry: bool = False) -> int:
     print(f"  страниц: {result['pages']} (распознано {result['ocr_pages']}), "
           f"символов: {result['chars']}, {result['seconds']} с, "
           f"модель: {result['model']}")
+    return 0
+
+
+def cmd_convert_media(args, _retry: bool = False) -> int:
+    try:
+        result = convert_media(args.file, target=args.to, out_path=args.out,
+                               quality=args.quality, fps=args.fps,
+                               width=args.width, progress_cb=_cli_task_progress)
+    except NeedsModuleError as exc:
+        print()
+        if not _retry and _offer_module_install(exc.module_key):
+            return cmd_convert_media(args, _retry=True)
+        return 2
+    except CliError as exc:
+        print(f"\n  Ошибка FFmpeg: {exc.message}")
+        return 1
+    print(f"\n  Готово: {result['path']}")
+    print(f"  {result['in_mb']} МБ -> {result['out_mb']} МБ, {result['seconds']} с")
+    return 0
+
+
+def cmd_convert_doc(args, _retry: bool = False) -> int:
+    try:
+        result = convert_document(args.file, target=args.to, out_path=args.out,
+                                  progress_cb=_cli_task_progress)
+    except NeedsModuleError as exc:
+        print()
+        if not _retry and _offer_module_install(exc.module_key):
+            return cmd_convert_doc(args, _retry=True)
+        return 2
+    except CliError as exc:
+        print(f"\n  Ошибка Pandoc: {exc.message}")
+        return 1
+    print(f"\n  Готово: {result['path']}")
+    print(f"  {result['in_mb']} МБ -> {result['out_mb']} МБ, {result['seconds']} с")
     return 0
 
 
@@ -252,8 +324,9 @@ def cmd_demo(_args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="main.py",
-        description=f"{config.APP_NAME} {config.APP_VERSION} — Спринт 1: "
-                    "встроенное ядро + менеджер модулей (GUI появится в Спринте 3)")
+        description=f"{config.APP_NAME} {config.APP_VERSION} — Спринт 2: "
+                    "встроенное ядро + менеджер модулей + запуск FFmpeg/Pandoc "
+                    "(GUI появится в Спринте 3)")
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser("version", help="версия приложения").set_defaults(func=cmd_version)
@@ -273,6 +346,27 @@ def build_parser() -> argparse.ArgumentParser:
     ocr.add_argument("--force", action="store_true",
                      help="OCR даже при наличии текстового слоя")
     ocr.set_defaults(func=cmd_ocr)
+
+    cmedia = sub.add_parser("convert-media",
+                            help="конвертация видео/аудио через FFmpeg")
+    cmedia.add_argument("file")
+    cmedia.add_argument("--to", required=True,
+                        choices=sorted(MEDIA_TARGETS), help="целевой формат")
+    cmedia.add_argument("--out", default=None, help="путь результата")
+    cmedia.add_argument("--quality", type=int, default=7,
+                        help="качество 1-10 (10 = лучшее), по умолчанию 7")
+    cmedia.add_argument("--fps", type=int, default=12,
+                        help="частота кадров GIF (по умолчанию 12)")
+    cmedia.add_argument("--width", type=int, default=480,
+                        help="ширина GIF/видео при ресайзе, 0 — как есть")
+    cmedia.set_defaults(func=cmd_convert_media)
+
+    cdoc = sub.add_parser("convert-doc", help="конвертация документов через Pandoc")
+    cdoc.add_argument("file")
+    cdoc.add_argument("--to", required=True,
+                      choices=sorted(DOC_OUTPUT), help="целевой формат")
+    cdoc.add_argument("--out", default=None, help="путь результата")
+    cdoc.set_defaults(func=cmd_convert_doc)
 
     sub.add_parser("demo", help="самопроверка встроенного ядра").set_defaults(func=cmd_demo)
     return parser
