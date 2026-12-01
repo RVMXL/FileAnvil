@@ -1,0 +1,291 @@
+# -*- coding: utf-8 -*-
+"""
+main.py — точка входа и смоук-тесты Спринта 1 FileAnvil (v0.0.1).
+
+Полноценного GUI ещё нет (появится в Спринте 3 как 0.1.0), поэтому команда
+проекта и тестировщики могут проверить встроенное ядро и менеджер модулей
+из консоли:
+
+    python main.py status                     — таблица статусов модулей
+    python main.py ensure ffmpeg|pandoc|ocr_cyrillic [--force]
+                                              — докачка модуля с прогресс-баром
+    python main.py demo                       — самопроверка ядра (PDF/изображения/OCR)
+    python main.py ocr <файл> [--lang ru+en] [--out txt|docx|searchable_pdf]
+                                              — распознать скан/фото
+    python main.py version                    — версия и текущий спринт
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+import config
+import fitz
+from engineManager import MODULES, PLATFORM, engine_manager
+from core import (
+    NeedsModuleError,
+    compress_pdf,
+    convert_image,
+    decrypt_pdf,
+    delete_pages,
+    extract_text_from_image_or_pdf,
+    images_to_pdf,
+    merge_pdfs,
+    pdf_to_images,
+    protect_pdf,
+    resize_image,
+    rotate_pages,
+    split_pdf,
+)
+
+log = logging.getLogger("main")
+
+DEMO_FONT_CANDIDATES = [
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+    "/usr/share/fonts/truetype/chinese/NotoSansSC-Regular.ttf",
+]
+
+
+# ------------------------------------------------------------------ команды --
+
+def cmd_version(_args) -> int:
+    print(f"{config.APP_NAME} {config.APP_VERSION} (Спринт {config.APP_SPRINT})")
+    print("План версий: 0.0.1 -> Спринт 1, 0.0.2 -> Спринт 2, "
+          "0.1.0 -> готовая программа после Спринта 3.")
+    return 0
+
+
+def cmd_status(_args) -> int:
+    rows = engine_manager.status()
+    print(f"\n{config.APP_NAME} {config.APP_VERSION} — статус модулей "
+          f"(платформа: {PLATFORM})\n")
+    for item in rows.values():
+        mark = "✓ готов" if item["ready"] else "✗ не установлен"
+        extra = f" | {item['version']}" if item.get("version") else ""
+        size = f" | {item['size_mb']} МБ" if item.get("size_mb") else ""
+        print(f"  {item['key']:<13} {mark:<18} {item['title']}{extra}{size}")
+        if not item["ready"] and item["missing_files"]:
+            print(f"                 отсутствуют: {', '.join(item['missing_files'])}")
+        if not item["ready"] and not item["platform_supported"]:
+            print("                 автозагрузка для этой ОС не настроена "
+                  "(установите модуль вручную)")
+    print()
+    return 0
+
+
+def _cli_progress(task) -> None:
+    percent = f"{task.percent:5.1f}%" if task.percent is not None else "  ... "
+    print(f"\r  [{percent}] {task.state:<12} {task.message}", end="", flush=True)
+
+
+def cmd_ensure(args) -> int:
+    task = engine_manager.ensure(args.module, progress_cb=_cli_progress,
+                                 wait=True, force=args.force)
+    print()
+    if task.ok:
+        info = engine_manager.status()[args.module]
+        version = f", версия: {info['version']}" if info.get("version") else ""
+        print(f"  Модуль «{args.module}» готов{version}.")
+        return 0
+    print(f"  Ошибка установки «{args.module}»: {task.error}")
+    return 1
+
+
+def cmd_ocr(args, _retry: bool = False) -> int:
+    try:
+        result = extract_text_from_image_or_pdf(
+            args.file, lang=args.lang, out_format=args.out, dpi=args.dpi,
+            force_ocr=args.force)
+    except NeedsModuleError as exc:
+        # Аналог модального окна Спринта 3: предложить докачать пакет
+        # и сразу продолжить обработку файла.
+        print(f"\n  {exc.message}\n")
+        if not _retry and sys.stdin.isatty():
+            answer = input("  Скачать языковой пакет сейчас? [y/N]: ").strip().lower()
+            if answer in {"y", "yes", "д", "да"}:
+                task = engine_manager.ensure(exc.module_key,
+                                             progress_cb=_cli_progress, wait=True)
+                print()
+                if task.ok:
+                    return cmd_ocr(args, _retry=True)
+                print(f"  Ошибка установки: {task.error}")
+                return 1
+        print("  Запустите: python main.py ensure ocr_cyrillic")
+        return 2
+    print(f"\n  Готово: {result['path']}")
+    print(f"  страниц: {result['pages']} (распознано {result['ocr_pages']}), "
+          f"символов: {result['chars']}, {result['seconds']} с, "
+          f"модель: {result['model']}")
+    return 0
+
+
+def cmd_demo(_args) -> int:
+    """Самопроверка встроенного ядра: PDF, изображения, OCR (если модуль готов)."""
+    passed, failed = 0, 0
+
+    def check(name: str, condition: bool, details: str = "") -> None:
+        nonlocal passed, failed
+        status = "PASS" if condition else "FAIL"
+        passed += condition
+        failed += not condition
+        print(f"  [{status}] {name}" + (f" — {details}" if details else ""))
+
+    with tempfile.TemporaryDirectory(prefix="fa_demo_") as tmp:
+        work = Path(tmp)
+        try:
+            # --- тестовый PDF: 3 страницы, на третьей русский текст -------
+            sample = work / "sample.pdf"
+            font_path = next((p for p in DEMO_FONT_CANDIDATES if Path(p).is_file()), None)
+            doc = fitz.open()
+            for i in range(3):
+                page = doc.new_page(width=595, height=842)
+                if i == 2 and font_path:
+                    page.insert_font(fontname="cyr", fontfile=font_path)
+                    page.insert_text((72, 120),
+                                     "Проверка распознавания русского текста",
+                                     fontsize=16, fontname="cyr")
+                    page.insert_text((72, 160),
+                                     "Съешь ещё этих мягких французских булок",
+                                     fontsize=14, fontname="cyr")
+                    page.insert_text((72, 200), "Город Тула, улица Пушкина, дом 7",
+                                     fontsize=14, fontname="cyr")
+                else:
+                    page.insert_text((72, 120), f"FileAnvil demo page {i + 1}",
+                                     fontsize=16)
+            doc.save(sample)
+            doc.close()
+
+            merged = merge_pdfs([sample, sample], work / "merged.pdf")
+            check("merge_pdfs (2 x 3 = 6 страниц)",
+                  fitz.open(merged).page_count == 6)
+
+            parts = split_pdf(sample, work / "parts", ranges="1,3")
+            check("split_pdf по диапазону '1,3' (2 файла)",
+                  len(parts) == 2 and fitz.open(parts[0]).page_count == 1)
+
+            deleted = delete_pages(sample, "2", work / "deleted.pdf")
+            check("delete_pages (осталось 2 страницы)",
+                  fitz.open(deleted).page_count == 2)
+
+            rotated = rotate_pages(sample, work / "rotated.pdf", angle=90, pages="1")
+            check("rotate_pages (поворот 90°)",
+                  fitz.open(rotated)[0].rotation == 90)
+
+            stats = compress_pdf(sample, work / "compressed.pdf", level="medium")
+            check("compress_pdf (medium)", stats["out_mb"] > 0,
+                  f"{stats['in_mb']} МБ -> {stats['out_mb']} МБ")
+
+            images = pdf_to_images(sample, work / "imgs", fmt="png", dpi=150)
+            check("pdf_to_images (3 PNG)", len(images) == 3
+                  and all(p.stat().st_size > 0 for p in images))
+
+            back_pdf = images_to_pdf(images, work / "back.pdf")
+            check("images_to_pdf (3 страницы)",
+                  fitz.open(back_pdf).page_count == 3)
+
+            webp = convert_image(images[2], work / "page.webp", quality=85)
+            check("convert_image -> WEBP", webp.stat().st_size > 0)
+            ico = convert_image(images[0], work / "icon.ico")
+            check("convert_image -> ICO", ico.stat().st_size > 0)
+            resized = resize_image(images[0], work / "small.png", width=120)
+            from PIL import Image
+            check("resize_image (ширина 120)", Image.open(resized).size[0] == 120)
+
+            protected = protect_pdf(sample, work / "protected.pdf", user_password="sprint1")
+            check("protect_pdf (файл требует пароль)",
+                  fitz.open(protected).needs_pass)
+            try:
+                decrypt_pdf(protected, work / "wrong.pdf", password="wrong")
+                check("decrypt_pdf с неверным паролем", False, "пароль принят")
+            except ValueError:
+                check("decrypt_pdf с неверным паролем", True, "корректно отклонён")
+            unlocked = decrypt_pdf(protected, work / "unlocked.pdf", password="sprint1")
+            check("decrypt_pdf с верным паролем",
+                  not fitz.open(unlocked).needs_pass)
+
+            # --- OCR: страница с русским текстом --------------------------
+            try:
+                result = extract_text_from_image_or_pdf(
+                    sample, lang="ru+en", out_format="searchable_pdf",
+                    out_path=work / "searchable.pdf", dpi=300)
+                text = fitz.open(work / "searchable.pdf")[2].get_text("text")
+                recognized = extract_text_from_image_or_pdf(
+                    sample, lang="ru+en", out_format="txt",
+                    out_path=work / "ocr.txt", dpi=300)
+                content = Path(work / "ocr.txt").read_text(encoding="utf-8")
+                hits = sum(w in content for w in
+                           ("Проверка", "французских", "Пушкина"))
+                check("OCR ru+en -> txt (русские слова узнаны)", hits >= 2,
+                      f"совпало {hits}/3 ключевых слов")
+                check("OCR -> searchable_pdf (текстовый слой)",
+                      "Пушкина" in text or len(text.strip()) > 10,
+                      f"{len(text.strip())} символов на странице 3")
+                docx_result = extract_text_from_image_or_pdf(
+                    sample, lang="ru+en", out_format="docx",
+                    out_path=work / "ocr.docx", dpi=300)
+                check("OCR -> docx", Path(docx_result["path"]).stat().st_size > 0)
+                preview = [line for line in content.splitlines() if line.strip()][:8]
+                if preview:
+                    print("\n  Распознанный текст (стр. 3):")
+                    for line in preview:
+                        print(f"    {line}")
+            except NeedsModuleError as exc:
+                print(f"\n  [SKIP] OCR: {exc.message}")
+                print("         для проверки OCR: python main.py ensure ocr_cyrillic")
+
+        except Exception:
+            failed += 1
+            print("\n  [FAIL] неожиданная ошибка:")
+            traceback.print_exc()
+        finally:
+            print(f"\n  Итог demo: PASS={passed}, FAIL={failed}")
+    return 1 if failed else 0
+
+
+# ------------------------------------------------------------------ парсер ----
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="main.py",
+        description=f"{config.APP_NAME} {config.APP_VERSION} — Спринт 1: "
+                    "встроенное ядро + менеджер модулей (GUI появится в Спринте 3)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("version", help="версия приложения").set_defaults(func=cmd_version)
+    sub.add_parser("status", help="статус внешних модулей").set_defaults(func=cmd_status)
+
+    ensure = sub.add_parser("ensure", help="докачать модуль (ffmpeg/pandoc/ocr_cyrillic)")
+    ensure.add_argument("module", choices=sorted(MODULES))
+    ensure.add_argument("--force", action="store_true",
+                        help="переустановить, даже если модуль уже есть")
+    ensure.set_defaults(func=cmd_ensure)
+
+    ocr = sub.add_parser("ocr", help="распознать текст со скана/фото/PDF")
+    ocr.add_argument("file")
+    ocr.add_argument("--lang", default="ru+en", help="ru, en или ru+en")
+    ocr.add_argument("--out", default="txt", choices=["txt", "docx", "searchable_pdf"])
+    ocr.add_argument("--dpi", type=int, default=300)
+    ocr.add_argument("--force", action="store_true",
+                     help="OCR даже при наличии текстового слоя")
+    ocr.set_defaults(func=cmd_ocr)
+
+    sub.add_parser("demo", help="самопроверка встроенного ядра").set_defaults(func=cmd_demo)
+    return parser
+
+
+def main(argv=None) -> int:
+    logging.basicConfig(level=logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+                        datefmt="%H:%M:%S")
+    logging.getLogger("PIL").setLevel(logging.WARNING)
+    args = build_parser().parse_args(argv)
+    return args.func(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
