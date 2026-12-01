@@ -30,8 +30,7 @@ proper Windows installer instead of the portable zip.
   the root keeps the `main.py` entry point and documentation. The commands
   (`python main.py gui/status/demo/ocr/…`) are unchanged.
 - Release notes became per-version files in `docs/` (English body + Russian
-  version), same scheme as WARPScoutGUI. Releases are published with the
-  GitHub prerelease flag until 1.0.
+  version), same scheme as WARPScoutGUI.
 
 ## Download
 
