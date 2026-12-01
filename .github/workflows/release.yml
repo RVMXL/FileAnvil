@@ -133,6 +133,15 @@ jobs:
             exit 1
           }
 
+      - name: WebView2 Evergreen Bootstrapper (для проверок установщика)
+        shell: pwsh
+        run: |
+          Invoke-WebRequest -Uri "https://go.microsoft.com/fwlink/?linkid=2124701" `
+            -OutFile installer\MicrosoftEdgeWebView2RuntimeInstaller.exe
+          $size = (Get-Item installer\MicrosoftEdgeWebView2RuntimeInstaller.exe).Length
+          if ($size -lt 1MB) { throw "бутстраппер WebView2 не скачался ($size байт)" }
+          Write-Host "bootstrapper OK ($([math]::Round($size / 1MB, 1)) МБ)"
+
       - name: Inno Setup
         shell: pwsh
         run: |
