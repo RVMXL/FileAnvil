@@ -1,0 +1,735 @@
+# -*- coding: utf-8 -*-
+"""
+coreConverter — встроенное ядро конвертации (Спринт 1).
+
+Работает полностью офлайн, из коробки (без FFmpeg/Pandoc — они нужны только
+для видео/аудио и документов, подключаются в Спринте 2 через cliRunner).
+
+Разделы:
+  * PDF (pymupdf + pypdf): слияние, разделение, удаление/поворот страниц,
+    сжатие, PDF в картинки и картинки в PDF, защита/снятие пароля;
+  * Изображения (Pillow + cairosvg): PNG, JPG, WEBP, BMP, ICO, TIFF, SVG,
+    ресайз и сжатие;
+  * OCR (rapidocr_onnxruntime): распознавание русского и английского текста
+    со сканов и фото. Для русского при первом обращении требуется языковой
+    пакет (cyrillic_PP-OCRv3_rec.onnx + cyrillic_dict.txt) в ./models —
+    если его нет, выбрасывается NeedsModuleError с готовым текстом для
+    модального окна, и интерфейс через engineManager.ensure() докачивает
+    пакет, после чего обработка продолжается. Результат сохраняется
+    в .txt, .docx или как searchable PDF (невидимый текстовый слой).
+"""
+from __future__ import annotations
+
+import io
+import logging
+import platform
+import time
+from pathlib import Path
+from typing import Dict, List, Optional, Sequence, Tuple, Union
+
+import config
+from engineManager import engine_manager
+
+import fitz  # pymupdf
+import numpy as np
+from PIL import Image, ImageOps
+from pypdf import PdfReader, PdfWriter, PasswordType
+
+try:                                    # cairosvg тянет системную cairo-библиотеку
+    import cairosvg
+except Exception as _exc:               # pragma: no cover — только SVG-конвертация
+    cairosvg = None
+    logging.getLogger("coreConverter").warning(
+        "cairosvg недоступен (%s): SVG не будет конвертироваться", _exc)
+
+log = logging.getLogger("coreConverter")
+
+PathLike = Union[str, Path]
+
+# --------------------------------------------------------------- исключения --
+
+class NeedsModuleError(RuntimeError):
+    """
+    Операция требует внешний модуль/модель, которых нет в ./bin или ./models.
+    Атрибут `modal` — готовые данные для модального окна интерфейса:
+    GUI показывает его и при подтверждении вызывает
+    engine_manager.ensure(module, progress_cb=...), затем повторяет операцию.
+    """
+
+    def __init__(self, module_key: str, title: str, message: str,
+                 approx_size_mb: Optional[float] = None):
+        super().__init__(message)
+        self.message = message
+        self.module_key = module_key
+        self.title = title
+        self.approx_size_mb = approx_size_mb
+        self.modal = {"module": module_key, "title": title, "message": message,
+                      "approx_size_mb": approx_size_mb}
+
+
+def _raise_needs_module(module_key: str) -> None:
+    info = engine_manager.describe_missing(module_key)
+    raise NeedsModuleError(info["module"], info["title"], info["message"],
+                           info["approx_size_mb"])
+
+# ================================================================== PDF ======
+
+def _open_pdf(src: PathLike, password: Optional[str] = None) -> fitz.Document:
+    """Открывает PDF; при наличии пароля аутентифицирует документ."""
+    path = Path(src)
+    if not path.is_file():
+        raise FileNotFoundError(f"Файл не найден: {path}")
+    doc = fitz.open(path)
+    if doc.needs_pass:
+        if not password or not doc.authenticate(password):
+            doc.close()
+            raise ValueError("PDF защищён паролем — укажите правильный пароль")
+    return doc
+
+
+def _parse_ranges(ranges: str, total: int) -> List[List[int]]:
+    """'1-3,5,8-' (1-базные, включительно) -> группы 0-базных индексов."""
+    groups: List[List[int]] = []
+    for part in str(ranges).replace(" ", "").split(","):
+        if not part:
+            continue
+        if "-" in part:
+            start, _, end = part.partition("-")
+            first = int(start) if start else 1
+            last = int(end) if end else total
+        else:
+            first = last = int(part)
+        if not (1 <= first <= total and 1 <= last <= total):
+            raise ValueError(f"Диапазон {part} выходит за пределы 1..{total}")
+        step = 1 if first <= last else -1
+        groups.append(list(range(first - 1, last - 1 + step, step)))
+    if not groups:
+        raise ValueError("Не выбрано ни одной страницы")
+    return groups
+
+
+def _pages_arg(pages: Union[None, str, Sequence[int]], total: int) -> List[int]:
+    """Единый разбор аргумента pages: None | '1-3,5' | [0, 2] (плоский список)."""
+    if pages is None:
+        return list(range(total))
+    if isinstance(pages, str):
+        return [page for group in _parse_ranges(pages, total) for page in group]
+    return [int(p) if int(p) >= 0 else total + int(p) for p in pages]
+
+
+def merge_pdfs(sources: Sequence[PathLike], out_path: PathLike,
+               password: Optional[str] = None) -> Path:
+    """Слияние нескольких PDF в один (порядок = порядок списка)."""
+    if len(sources) < 2:
+        raise ValueError("Для объединения нужно минимум два PDF-файла")
+    result = fitz.open()
+    for src in sources:
+        with _open_pdf(src, password) as doc:
+            result.insert_pdf(doc)
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    result.save(out, garbage=4, deflate=True)
+    result.close()
+    log.info("Объединено %d файлов -> %s", len(sources), out)
+    return out
+
+
+def split_pdf(src: PathLike, out_dir: Optional[PathLike] = None,
+              ranges: Optional[str] = None,
+              password: Optional[str] = None) -> List[Path]:
+    """
+    Разделение PDF. ranges=None — каждый лист в отдельный файл
+    (<имя>_p001.pdf); ranges='1-3,5' — каждый диапазон в свой файл
+    (<имя>_part01.pdf). Возвращает список созданных файлов.
+    """
+    out = Path(out_dir) if out_dir else Path(src).parent
+    out.mkdir(parents=True, exist_ok=True)
+    stem = Path(src).stem
+    created: List[Path] = []
+
+    with _open_pdf(src, password) as doc:
+        total = doc.page_count
+        if ranges is None:
+            for i in range(total):
+                part = fitz.open()
+                part.insert_pdf(doc, from_page=i, to_page=i)
+                path = out / f"{stem}_p{i + 1:03d}.pdf"
+                part.save(path, garbage=4, deflate=True)
+                part.close()
+                created.append(path)
+        else:
+            for n, chunk in enumerate(_parse_ranges(ranges, total), start=1):
+                part = fitz.open()
+                for page_index in chunk:     # набор страниц может быть произвольным ('1,5-7')
+                    part.insert_pdf(doc, from_page=page_index, to_page=page_index)
+                path = out / f"{stem}_part{n:02d}.pdf"
+                part.save(path, garbage=4, deflate=True)
+                part.close()
+                created.append(path)
+    log.info("PDF разделён на %d частей -> %s", len(created), out)
+    return created
+
+
+def delete_pages(src: PathLike, pages: Union[str, Sequence[int]],
+                 out_path: PathLike, password: Optional[str] = None) -> Path:
+    """Удаление страниц: pages='1,3-5' или список 0-базных индексов."""
+    with _open_pdf(src, password) as doc:
+        total = doc.page_count
+        doomed = set(_pages_arg(pages, total))
+        keep = [i for i in range(total) if i not in doomed]
+        if not keep:
+            raise ValueError("Нельзя удалить все страницы документа")
+        doc.select(keep)
+        out = Path(out_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        doc.save(out, garbage=4, deflate=True)
+    log.info("Удалено страниц: %d, осталось %d -> %s", len(doomed), len(keep), out)
+    return out
+
+
+def rotate_pages(src: PathLike, out_path: PathLike, angle: int = 90,
+                 pages: Union[None, str, Sequence[int]] = None,
+                 password: Optional[str] = None) -> Path:
+    """Поворот страниц на 90/180/270 (angle=-90 эквивалентен 270)."""
+    if angle % 90 != 0:
+        raise ValueError("Угол поворота должен быть кратен 90")
+    with _open_pdf(src, password) as doc:
+        for index in _pages_arg(pages, doc.page_count):
+            page = doc[index]
+            page.set_rotation((page.rotation + angle) % 360)
+        out = Path(out_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        doc.save(out, garbage=4, deflate=True)
+    log.info("Поворот на %d° применён -> %s", angle, out)
+    return out
+
+
+COMPRESS_LEVELS = {
+    # dpi и JPEG-качество перерендера страниц; "light" — без потери текста
+    "light": None,
+    "medium": (120, 80),
+    "strong": (96, 65),
+}
+
+
+def compress_pdf(src: PathLike, out_path: PathLike, level: str = "medium",
+                 password: Optional[str] = None) -> Dict[str, float]:
+    """
+    Сжатие PDF. level='light' — оптимизация без перерендера (текст остаётся
+    текстом); 'medium'/'strong' — страницы перерисовываются в изображение
+    (120/96 dpi), что даёт сильное сжатие сканов, но делает текст невыделяемым.
+    Возвращает статистику {in_mb, out_mb, ratio}.
+    """
+    if level not in COMPRESS_LEVELS:
+        raise ValueError(f"level должен быть одним из {list(COMPRESS_LEVELS)}")
+    src_path, out = Path(src), Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    with _open_pdf(src_path, password) as doc:
+        if level == "light":
+            doc.save(out, garbage=4, deflate=True, clean=True)
+        else:
+            dpi, quality = COMPRESS_LEVELS[level]
+            compressed = fitz.open()
+            for page in doc:
+                pix = page.get_pixmap(dpi=dpi, alpha=False)
+                jpeg = pix.tobytes("jpeg", jpg_quality=quality)
+                new_page = compressed.new_page(width=page.rect.width,
+                                               height=page.rect.height)
+                new_page.insert_image(new_page.rect, stream=jpeg)
+            compressed.save(out, garbage=4, deflate=True)
+            compressed.close()
+
+    in_mb, out_mb = src_path.stat().st_size / 1e6, out.stat().st_size / 1e6
+    stats = {"in_mb": round(in_mb, 2), "out_mb": round(out_mb, 2),
+             "ratio": round(out_mb / in_mb, 3) if in_mb else 1.0}
+    log.info("Сжатие PDF (%s): %.2f МБ -> %.2f МБ", level, in_mb, out_mb)
+    return stats
+
+
+def pdf_to_images(src: PathLike, out_dir: Optional[PathLike] = None,
+                  fmt: str = "png", dpi: int = 150,
+                  pages: Union[None, str, Sequence[int]] = None,
+                  password: Optional[str] = None) -> List[Path]:
+    """Рендер страниц PDF в PNG/JPG/WEBP (<имя>_p001.png и т.д.)."""
+    fmt = fmt.lower().strip(".")
+    if fmt not in {"png", "jpg", "jpeg", "webp"}:
+        raise ValueError("Поддерживаются форматы png, jpg, webp")
+    out = Path(out_dir) if out_dir else Path(src).parent / Path(src).stem
+    out.mkdir(parents=True, exist_ok=True)
+    stem, ext = Path(src).stem, "jpg" if fmt == "jpeg" else fmt
+    created: List[Path] = []
+
+    with _open_pdf(src, password) as doc:
+        for index in _pages_arg(pages, doc.page_count):
+            pix = doc[index].get_pixmap(dpi=dpi, alpha=False)
+            path = out / f"{stem}_p{index + 1:03d}.{ext}"
+            if fmt == "png":
+                pix.save(str(path))
+            else:
+                Image.open(io.BytesIO(pix.tobytes("png"))).save(path, quality=90)
+            created.append(path)
+    log.info("PDF -> %d изображений (%d dpi)", len(created), dpi)
+    return created
+
+
+def images_to_pdf(sources: Sequence[PathLike], out_path: PathLike) -> Path:
+    """Картинки (PNG/JPG/WEBP/BMP/TIFF/SVG/...) -> один PDF, лист = картинка."""
+    if not sources:
+        raise ValueError("Не передано ни одного изображения")
+    result = fitz.open()
+    for src in sources:
+        data, kind = _image_pdf_stream(Path(src))
+        img_doc = fitz.open(stream=data, filetype=kind)
+        rect = img_doc[0].rect               # размер картинки в пунктах (72 dpi)
+        img_doc.close()
+        page = result.new_page(width=rect.width, height=rect.height)
+        page.insert_image(page.rect, stream=data)   # без перекодирования PNG/JPG
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    result.save(out, garbage=4, deflate=True)
+    result.close()
+    log.info("Изображений в PDF: %d -> %s", len(sources), out)
+    return out
+
+
+def _image_pdf_stream(path: Path) -> Tuple[bytes, str]:
+    """Готовит байты изображения для встраивания в PDF (PNG/JPG без перекодирования)."""
+    suffix = path.suffix.lower()
+    raw = path.read_bytes()
+    if suffix == ".svg":
+        if cairosvg is None:
+            raise RuntimeError("SVG поддерживается только при установленном cairosvg")
+        return cairosvg.svg2png(bytestring=raw), "png"
+    if suffix in {".png"}:
+        return raw, "png"
+    if suffix in {".jpg", ".jpeg"}:
+        return raw, "jpg"
+    img = _load_image(path)                     # WEBP/BMP/TIFF/GIF/ICO
+    buffer = io.BytesIO()
+    img.convert("RGB").save(buffer, format="JPEG", quality=92)
+    return buffer.getvalue(), "jpg"
+
+
+def protect_pdf(src: PathLike, out_path: PathLike, user_password: str,
+                owner_password: Optional[str] = None,
+                password: Optional[str] = None) -> Path:
+    """Установка пароля на PDF (AES-256; при отсутствии cryptography — AES-128)."""
+    reader = PdfReader(str(src))
+    if reader.is_encrypted:
+        if not password or reader.decrypt(password) == PasswordType.NOT_DECRYPTED:
+            raise ValueError("Исходный PDF зашифрован — укажите его пароль")
+    writer = PdfWriter()
+    writer.append(reader)
+    last_error: Optional[Exception] = None
+    for algorithm in ("AES-256", "AES-128", "RC4-128"):
+        try:
+            writer.encrypt(user_password=user_password,
+                           owner_password=owner_password or user_password,
+                           algorithm=algorithm)
+            break
+        except Exception as exc:               # нет cryptography и т.п.
+            last_error = exc
+    else:
+        raise RuntimeError(f"Не удалось зашифровать PDF: {last_error}")
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "wb") as fh:
+        writer.write(fh)
+    log.info("PDF защищён паролем (AES) -> %s", out)
+    return out
+
+
+def decrypt_pdf(src: PathLike, out_path: PathLike, password: str) -> Path:
+    """Снятие пароля с PDF (требуется знание действующего пароля)."""
+    reader = PdfReader(str(src))
+    if reader.is_encrypted:
+        status = reader.decrypt(password)
+        if status == PasswordType.NOT_DECRYPTED:
+            raise ValueError("Неверный пароль")
+    writer = PdfWriter()
+    writer.append(reader)
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with open(out, "wb") as fh:
+        writer.write(fh)
+    log.info("Пароль снят -> %s", out)
+    return out
+
+# ========================================================== ИЗОБРАЖЕНИЯ ======
+
+READ_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".ico",
+                    ".tif", ".tiff", ".gif", ".svg"}
+SAVE_FORMATS = {"png": "PNG", "jpg": "JPEG", "jpeg": "JPEG", "webp": "WEBP",
+                "bmp": "BMP", "ico": "ICO", "tiff": "TIFF", "tif": "TIFF",
+                "gif": "GIF"}
+
+
+def _load_image(src: PathLike) -> Image.Image:
+    """Открывает изображение (SVG — через cairosvg), применяет EXIF-поворот."""
+    path = Path(src)
+    if not path.is_file():
+        raise FileNotFoundError(f"Файл не найден: {path}")
+    if path.suffix.lower() == ".svg":
+        if cairosvg is None:
+            raise RuntimeError("SVG поддерживается только при установленном cairosvg")
+        png = cairosvg.svg2png(url=str(path), scale=2.0)   # 2x — чётче при ресайзе
+        import io
+        img = Image.open(io.BytesIO(png))
+    else:
+        img = Image.open(path)
+        ImageOps.exif_transpose(img, in_place=True)
+    return img
+
+
+def _apply_max_side(img: Image.Image, max_side: Optional[int]) -> Image.Image:
+    if max_side and max(img.size) > max_side:
+        img = img.copy()
+        img.thumbnail((max_side, max_side), Image.LANCZOS)
+    return img
+
+
+def _save_image(img: Image.Image, out: Path, quality: int) -> Path:
+    """Сохраняет PIL-изображение с учётом особенностей каждого формата."""
+    out.parent.mkdir(parents=True, exist_ok=True)
+    fmt = SAVE_FORMATS[out.suffix.lower().lstrip(".")]
+    if fmt == "JPEG" and img.mode in {"RGBA", "LA", "P"}:
+        background = Image.new("RGB", img.size, (255, 255, 255))
+        background.paste(img, mask=img.convert("RGBA").split()[-1])
+        img = background
+    if fmt == "JPEG":
+        img.save(out, format=fmt, quality=quality, optimize=True)
+    elif fmt == "WEBP":
+        img.save(out, format=fmt, quality=quality, method=6)
+    elif fmt == "PNG":
+        img.save(out, format=fmt, optimize=True)
+    elif fmt == "ICO":
+        img.save(out, format=fmt, sizes=[(256, 256), (128, 128), (64, 64),
+                                         (48, 48), (32, 32), (16, 16)])
+    else:
+        img.save(out, format=fmt)
+    return out
+
+
+def convert_image(src: PathLike, out_path: Optional[PathLike] = None,
+                  fmt: Optional[str] = None, quality: int = 85,
+                  max_side: Optional[int] = None) -> Path:
+    """
+    Конвертация изображения между PNG/JPG/WEBP/BMP/ICO/TIFF (+SVG на вход).
+    max_side — вписать в квадрат N×N (ресайз без искажений, LANCZOS).
+    """
+    img = _apply_max_side(_load_image(src), max_side)
+    if out_path is None:
+        target_fmt = (fmt or "webp").lower().lstrip(".")
+        src_path = Path(src)
+        out_path = src_path.with_suffix(f".{target_fmt}")
+    out = Path(out_path)
+    if out.suffix.lower().lstrip(".") not in SAVE_FORMATS:
+        raise ValueError(f"Неизвестный целевой формат: {out.suffix}")
+    return _save_image(img, out, quality)
+
+
+def resize_image(src: PathLike, out_path: PathLike, width: Optional[int] = None,
+                 height: Optional[int] = None,
+                 percent: Optional[float] = None) -> Path:
+    """Ресайз: задают ширину ИЛИ высоту (пропорции сохраняются), percent или оба размера."""
+    img = _load_image(src)
+    src_w, src_h = img.size
+    if percent:
+        size = (max(1, round(src_w * percent / 100)),
+                max(1, round(src_h * percent / 100)))
+    elif width and height:
+        size = (width, height)
+    elif width:
+        size = (width, max(1, round(src_h * width / src_w)))
+    elif height:
+        size = (max(1, round(src_w * height / src_h)), height)
+    else:
+        raise ValueError("Укажите width, height или percent")
+    resized = img.resize(size, Image.LANCZOS)
+    return _save_image(resized, Path(out_path), quality=90)
+
+
+def compress_image(src: PathLike, out_path: Optional[PathLike] = None,
+                   quality: int = 72, max_side: Optional[int] = 2000) -> Path:
+    """Сжатие фото: JPG/WEBP с пониженным качеством + ограничение стороны."""
+    src_path = Path(src)
+    if out_path is None:
+        out_path = src_path.with_suffix(".webp")   # WEBP заметно легче JPG
+    return convert_image(src_path, out_path, quality=quality, max_side=max_side)
+
+# ================================================================== OCR ======
+
+_OCR_STATE: Dict[str, object] = {"engine": None, "sig": None}
+
+OCR_RECOGNIZED_FILE = "cyrillic_PP-OCRv3_rec.onnx"
+OCR_DICT_FILE = "cyrillic_dict.txt"
+
+
+def _ensure_ocr_allowed(lang: str) -> None:
+    """Если запрошен русский, а языкового пакета нет — модальное окно установки."""
+    if "ru" in lang and engine_manager.model_path(OCR_RECOGNIZED_FILE) is None:
+        _raise_needs_module("ocr_cyrillic")
+
+
+def _ocr_engine():
+    """
+    Ленивая сборка OCR-движка. Если в ./models лежит кириллический пакет —
+    движок строится на нём (RU+EN); иначе используется встроенная модель
+    rapidocr (EN+CN). Сигнатуры конструктора отличаются между версиями
+    библиотеки, поэтому пробуем известные варианты.
+    """
+    rec = engine_manager.model_path(OCR_RECOGNIZED_FILE)
+    keys = engine_manager.model_path(OCR_DICT_FILE)
+    sig = (str(rec) if rec else None, str(keys) if keys else None)
+    if _OCR_STATE["engine"] is not None and _OCR_STATE["sig"] == sig:
+        return _OCR_STATE["engine"]
+
+    from rapidocr_onnxruntime import RapidOCR
+    engine = None
+    if rec and keys:
+        attempts = (
+            {"rec_model_path": str(rec), "rec_keys_path": str(keys)},   # rapidocr >=1.4
+            {"rec_model_path": str(rec), "rec_char_dict_path": str(keys)},  # 1.3.x
+        )
+        for kwargs in attempts:
+            try:
+                engine = RapidOCR(**kwargs)
+                break
+            except Exception as exc:
+                log.warning("Вариант конструктора %s не принят: %s",
+                            list(kwargs), exc)
+    if engine is None:
+        engine = RapidOCR()
+    _OCR_STATE["engine"], _OCR_STATE["sig"] = engine, sig
+    return engine
+
+
+def _ocr_image(img: Image.Image) -> Tuple[str, List[Tuple[List[List[float]], str, float]]]:
+    """OCR одного растра. Возвращает (текст, слова с координатами боксов в пикселях)."""
+    bgr = np.asarray(img.convert("RGB"))[:, :, ::-1]      # OpenCV ждёт BGR
+    result, _elapsed = _ocr_engine()(bgr)
+    if not result:
+        return "", []
+    lines: List[str] = []
+    words: List[Tuple[List[List[float]], str, float]] = []
+    for item in result:
+        box, text, score = item[0], str(item[1]), float(item[2])
+        words.append(([[float(x), float(y)] for x, y in box], text, score))
+        lines.append(text)
+    return "\n".join(lines), words
+
+
+def _find_cyrillic_font() -> Optional[Path]:
+    """
+    Ищет TTF со кириллицей для невидимого текстового слоя searchable PDF.
+    Встроенные шрифты PDF кириллицу не поддерживают, поэтому нужен системный.
+    """
+    candidates: List[Path] = []
+    if platform.system() == "Windows":
+        win_fonts = Path("C:/Windows/Fonts")
+        candidates = [win_fonts / n for n in
+                      ("arial.ttf", "calibri.ttf", "segoeui.ttf", "tahoma.ttf")]
+    elif platform.system() == "Darwin":
+        supplemental = Path("/System/Library/Fonts/Supplemental")
+        candidates = [supplemental / "Arial.ttf",
+                      Path("/Library/Fonts/Arial.ttf"),
+                      Path("/Library/Fonts/Arial Unicode.ttf")]
+    else:
+        candidates = [
+            Path("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"),
+            Path("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf"),
+            Path("/usr/share/fonts/truetype/chinese/NotoSansSC-Regular.ttf"),
+            Path("/usr/share/fonts/dejavu/DejaVuSans.ttf"),
+        ]
+    import glob
+    candidates += [Path(p) for p in glob.glob(
+        "/usr/share/fonts/**/DejaVuSans*.ttf", recursive=True)]
+    candidates += [Path(p) for p in glob.glob(
+        "/usr/share/fonts/**/Liberation*Regular.ttf", recursive=True)]
+
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            font = fitz.Font(fontfile=str(path))
+            if font.has_glyph(ord("Я")) and font.has_glyph(ord("a")):
+                return path
+        except Exception:
+            continue
+    return None
+
+
+def _insert_text_layer(page: fitz.Page, words: Sequence[Tuple[
+        List[List[float]], str, float]], dpi: int, fontfile: Optional[Path]) -> int:
+    """
+    Вписывает распознанные слова в страницу PDF как невидимый текст
+    (render_mode=3). Координаты боксов OCR (пиксели растра) пересчитываются
+    в пункты PDF. Возвращает число вставленных слов.
+    """
+    scale = 72.0 / dpi
+    inserted = 0
+    measure_font = fitz.Font(fontfile=str(fontfile)) if fontfile else fitz.Font("helv")
+    for box, text, _score in words:
+        xs = [p[0] for p in box]
+        ys = [p[1] for p in box]
+        rect = fitz.Rect(min(xs) * scale, min(ys) * scale,
+                         max(xs) * scale, max(ys) * scale)
+        if rect.height < 2 or not text.strip():
+            continue
+        font_size = rect.height * 0.9
+        try:
+            text_width = measure_font.text_length(text, fontsize=font_size)
+            if text_width > 0:
+                font_size = min(font_size * rect.width / text_width,
+                                font_size * 1.15)     # не растягиваем чрезмерно
+        except Exception:
+            pass
+        baseline = fitz.Point(rect.x0, rect.y1 - font_size * 0.22)
+        try:
+            page.insert_text(
+                baseline, text, fontsize=font_size,
+                fontname="lcyr" if fontfile else "helv",
+                fontfile=str(fontfile) if fontfile else None,
+                render_mode=3,
+            )
+            inserted += 1
+        except Exception as exc:
+            log.debug("Слово не вставлено (%s): %s", text, exc)
+    return inserted
+
+
+def extract_text_from_image_or_pdf(
+        src: PathLike,
+        lang: str = "ru+en",
+        out_format: str = "txt",
+        out_path: Optional[PathLike] = None,
+        dpi: int = 300,
+        force_ocr: bool = False,
+        password: Optional[str] = None,
+) -> Dict[str, object]:
+    """
+    Главная OCR-функция: «Скан в текст/Word».
+
+    src        — PDF или картинка (PNG/JPG/WEBP/BMP/TIFF);
+    lang       — 'ru', 'en' или 'ru+en' (русский требует языковой пакет в ./models);
+    out_format — 'txt' | 'docx' | 'searchable_pdf';
+    dpi        — разрешение рендера страниц PDF (300 — оптимально для OCR);
+    force_ocr  — OCR даже если в PDF уже есть текстовый слой.
+
+    Возвращает {'path', 'pages', 'chars', 'seconds', 'model', 'ocr_pages'}.
+    При отсутствии языкового пакета под русский выбрасывает NeedsModuleError —
+    интерфейс показывает модальное окно и докачивает пакет через engineManager.
+    """
+    lang = lang.lower().replace(" ", "")
+    if set(lang.split("+")) - {"ru", "en"}:
+        raise ValueError("lang поддерживает 'ru', 'en' и 'ru+en'")
+    if out_format not in {"txt", "docx", "searchable_pdf"}:
+        raise ValueError("out_format: 'txt', 'docx' или 'searchable_pdf'")
+
+    _ensure_ocr_allowed(lang)
+    started = time.monotonic()
+    src_path = Path(src)
+    if not src_path.is_file():
+        raise FileNotFoundError(f"Файл не найден: {src_path}")
+
+    pages_text: List[str] = []
+    pages_words: List[Optional[List[Tuple[List[List[float]], str, float]]]] = []
+    ocr_pages = 0
+    used_cyrillic = engine_manager.model_path(OCR_RECOGNIZED_FILE) is not None
+
+    if src_path.suffix.lower() == ".pdf":
+        with _open_pdf(src_path, password) as doc:
+            for page in doc:
+                embedded = page.get_text("text").strip()
+                if embedded and not force_ocr and len(embedded) > 100:
+                    # На странице уже есть текстовый слой — OCR не нужен
+                    pages_text.append(embedded)
+                    pages_words.append(None)
+                    continue
+                pix = page.get_pixmap(dpi=dpi, alpha=False)
+                img = Image.open(io.BytesIO(pix.tobytes("png")))
+                text, words = _ocr_image(img)
+                pages_text.append(text)
+                pages_words.append(words)
+                ocr_pages += 1
+    elif src_path.suffix.lower() in READ_EXTENSIONS:
+        img = _load_image(src_path)
+        text, words = _ocr_image(img)
+        pages_text, pages_words = [text], [words]
+        ocr_pages = 1
+    else:
+        raise ValueError(f"Тип файла не поддерживается для OCR: {src_path.suffix}")
+
+    full_text = "\n\n".join(
+        f"===== Страница {i + 1} =====\n{t}" if len(pages_text) > 1 else t
+        for i, t in enumerate(pages_text))
+
+    result_path = _save_ocr_result(src_path, full_text, pages_text, pages_words,
+                                   out_format, out_path, dpi, password)
+    seconds = round(time.monotonic() - started, 1)
+    log.info("OCR '%s': страниц %d (распознано %d), символов %d, %.1f с",
+             src_path.name, len(pages_text), ocr_pages, len(full_text), seconds)
+    return {
+        "path": str(result_path),
+        "pages": len(pages_text),
+        "ocr_pages": ocr_pages,
+        "chars": len(full_text),
+        "seconds": seconds,
+        "model": ("cyrillic_PP-OCRv3 (RU+EN)" if used_cyrillic
+                  else "встроенная rapidocr (EN+CN)"),
+    }
+
+
+def _save_ocr_result(src_path: Path, full_text: str, pages_text: List[str],
+                     pages_words: List, out_format: str,
+                     out_path: Optional[PathLike], dpi: int,
+                     password: Optional[str]) -> Path:
+    """Сохраняет результат OCR в выбранном формате."""
+    stem = src_path.stem
+    parent = src_path.parent
+
+    if out_format == "txt":
+        out = Path(out_path) if out_path else parent / f"{stem}_ocr.txt"
+        out.write_text(full_text, encoding="utf-8")
+        return out
+
+    if out_format == "docx":
+        from docx import Document
+        document = Document()
+        for index, text in enumerate(pages_text):
+            if len(pages_text) > 1:
+                document.add_heading(f"Страница {index + 1}", level=2)
+            for line in text.splitlines():
+                document.add_paragraph(line)
+        out = Path(out_path) if out_path else parent / f"{stem}_ocr.docx"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        document.save(str(out))
+        return out
+
+    # searchable_pdf: невидимый текстовый слой поверх исходных страниц
+    fontfile = _find_cyrillic_font()
+    if fontfile is None:
+        log.warning("Не найден системный TTF с кириллицей — русский текстовый "
+                    "слой может отображаться некорректно (сами сканы не меняются)")
+    if src_path.suffix.lower() == ".pdf":
+        doc = _open_pdf(src_path, password)
+        for index, words in enumerate(pages_words):
+            if words:
+                _insert_text_layer(doc[index], words, dpi, fontfile)
+    else:
+        img = _load_image(src_path)
+        doc = fitz.open()
+        rect_px = img.size
+        page = doc.new_page(width=rect_px[0] * 72.0 / dpi,
+                            height=rect_px[1] * 72.0 / dpi)
+        buffer = io.BytesIO()
+        img.convert("RGB").save(buffer, format="JPEG", quality=92)
+        page.insert_image(page.rect, stream=buffer.getvalue())
+        if pages_words[0]:
+            _insert_text_layer(page, pages_words[0], dpi, fontfile)
+    out = Path(out_path) if out_path else parent / f"{stem}_searchable.pdf"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    doc.save(out, garbage=3, deflate=True)
+    doc.close()
+    return out
