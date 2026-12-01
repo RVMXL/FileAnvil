@@ -118,13 +118,20 @@ jobs:
       - name: СМОК-ГЕЙТ — GUI-стек без окна (pywebview + pythonnet)
         shell: pwsh
         run: |
-          & "dist\FileAnvil\FileAnvil.exe" smoke
-          if ($LASTEXITCODE -ne 0) {
-            Write-Host "--- fa_smoke.log ---"
-            Get-Content dist\FileAnvil\fa_smoke.log -ErrorAction SilentlyContinue
+          # Start-Process -Wait -PassThru: у оконного (console=False) exe
+          # $LASTEXITCODE после & в pwsh ненадёжен — берём настоящий
+          # win32-код выхода процесса. Статус проверки exe пишет в
+          # fa_smoke.log (в обе ветки: «smoke OK ...» или traceback).
+          $p = Start-Process -FilePath "dist\FileAnvil\FileAnvil.exe" `
+               -ArgumentList "smoke" -Wait -PassThru
+          Write-Host "exit=$($p.ExitCode)"
+          Get-Content dist\FileAnvil\fa_smoke.log -ErrorAction SilentlyContinue | Write-Host
+          if ($p.ExitCode -ne 0) { exit 1 }
+          $log = Get-Content dist\FileAnvil\fa_smoke.log -ErrorAction SilentlyContinue
+          if (-not ($log | Select-String -SimpleMatch "smoke OK")) {
+            Write-Host "в fa_smoke.log нет 'smoke OK' — считаем проверку проваленной"
             exit 1
           }
-          Write-Host "smoke OK (exit $LASTEXITCODE)"
 
       - name: Inno Setup
         shell: pwsh
