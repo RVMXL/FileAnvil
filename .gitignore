@@ -17,6 +17,9 @@ models/
 # Временные папки докачки модулей (engineManager)
 fa_*/
 
+# Настройки GUI (тема, язык) — пишет bridge рядом с программой
+settings.json
+
 # OS junk
 Thumbs.db
 Desktop.ini
