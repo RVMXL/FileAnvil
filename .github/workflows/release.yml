@@ -51,7 +51,6 @@ jobs:
         shell: pwsh
         run: |
           C:\msys64\usr\bin\pacman -Sy --noconfirm --needed mingw-w64-x86_64-cairo
-          echo "C:\msys64\mingw64\bin" >> $env:GITHUB_PATH
           echo "CAIRO_BIN=C:\msys64\mingw64\bin" >> $env:GITHUB_ENV
 
       - name: Зависимости
@@ -94,7 +93,14 @@ jobs:
           echo "FA_VERSION_FILE=$env:GITHUB_WORKSPACE\FA_VERSION.txt" >> $env:GITHUB_ENV
 
       - name: PyInstaller (one-dir, оконное приложение)
-        run: pyinstaller FileAnvil.spec --noconfirm --clean
+        shell: pwsh
+        run: |
+          # mingw64/bin в PATH только для этого шага: PyInstaller ищет
+          # зависимости cairo-библиотек по PATH. Глобально путь подставлять
+          # нельзя — в mingw64/bin лежит свой python.exe без pip, он
+          # подменял бы setup-python в шаге «Зависимости».
+          $env:PATH = "C:\msys64\mingw64\bin;" + $env:PATH
+          pyinstaller FileAnvil.spec --noconfirm --clean
 
       - name: Лицензии рядом с exe
         shell: pwsh
