@@ -15,4 +15,5 @@ python-docx>=1.1.0         # сохранение результата OCR в .d
 
 # ----- GUI и упаковка (pywebview — окно Спринта 3; PyInstaller — сборка) -----
 pywebview>=5.0             # нативное окно для HTML/CSS/JS интерфейса
+pythonnet>=3.0.3; sys_platform == "win32"  # бэкенд pywebview на Windows (WinForms + WebView2)
 pyinstaller>=6.6.0         # упаковка в один исполняемый файл

@@ -405,6 +405,11 @@ def main(argv=None) -> int:
                         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
                         datefmt="%H:%M:%S")
     logging.getLogger("PIL").setLevel(logging.WARNING)
+    if argv is None and len(sys.argv) == 1:
+        # Запуск без аргументов (двойной клик по FileAnvil.exe, пустой
+        # `python main.py`) открывает графический интерфейс, а не ошибку
+        # парсера, которую в оконной сборке никто не увидит.
+        argv = ["gui"]
     args = build_parser().parse_args(argv)
     return args.func(args)
 
