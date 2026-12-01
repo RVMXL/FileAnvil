@@ -4,7 +4,60 @@ Format: Semantic Versioning. Intermediate sprints are numbered 0.0.x;
 **0.1.0** is the first "finished program" (Sprint 3, GUI).
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.1.0 — Sprint 3 (current; finished program)
+## 0.2.0 — Sprint 4 (current; installer)
+
+### Fixed: the exe no longer crashes on start (the v0.1.0 regression)
+- Root cause: on a number of machines (Windows 11 24H2, .NET Framework 4.8)
+  .NET refuses to load managed assemblies from the app folder, treating them
+  as a "remote source" — files unpacked from a downloaded zip are marked the
+  same way (Mark-of-the-Web). `clr_loader` surfaced the generic
+  *Failed to resolve Python.Runtime.Loader.Initialize* error instead of the
+  real one. The bug was invisible to CI: nothing ran the frozen GUI stack
+  before publishing.
+- `FileAnvil.exe.config` (`loadFromRemoteSources enabled="true"`) now ships
+  next to the exe (in the installer and in the build directory) — the
+  verified fix. All assemblies are bundled with the app; nothing is loaded
+  from external paths or the network.
+- `pythonnet`/`clr_loader` are pinned to the proven pair **3.0.5 / 0.2.x**:
+  pythonnet 3.1+ reworked the .NET hosting (a shift towards .NET 8) and is
+  not yet proven in frozen builds.
+- New `smoke` command (`python main.py smoke` / `FileAnvil.exe smoke`): a
+  headless check of the GUI stack — pywebview import + platform backend
+  selection (pythonnet/WinForms) without creating a window; errors go to
+  `fa_smoke.log` next to the app. `release.yml` runs it on the frozen exe
+  **before packaging** — a build with a broken GUI stack can no longer reach
+  the release.
+
+### Added: Windows installer instead of the portable zip
+- Releases now ship `FileAnvil-<version>-win64-setup.exe` (Inno Setup,
+  assembled by GitHub Actions on windows-latest from the PyInstaller build):
+  installation into Program Files, start menu group, optional desktop icon,
+  full uninstall, a bilingual wizard (EN/RU by the system locale) and a
+  SHA-256 checksum file.
+- The installer checks for the WebView2 Runtime (a standard Windows 10/11
+  component) and offers to install it silently on the fly.
+- `installer/FileAnvil.iss` + `installer/FileAnvil.exe.config` live in the
+  repository; version gates in `release.yml` (config == tag, the CHANGELOG
+  section exists) follow DocGen's release pipeline.
+- From now on releases are published with the GitHub **prerelease** flag
+  (without any "pre-release" wording in titles or notes) until 1.0.
+
+### Changed: repository layout
+- All application modules moved into the `app/` package (`bridge`,
+  `cliRunner`, `config`, `engineManager`, `core`); the repo root keeps only
+  the `main.py` entry point and documentation files. The commands
+  (`python main.py gui/status/demo/ocr/…`) work exactly as before.
+- Per-version release notes live in `docs/RELEASE-<version>.md` (English —
+  the release body) and `docs/RELEASE-<version>.ru.md` (Russian, linked
+  from the top of the notes) — the same scheme as in WARPScoutGUI.
+
+### Verified before release (live runs)
+- `python main.py demo` — PASS=16, FAIL=0 on the restructured `app/` package.
+- `smoke` on the frozen Windows exe is part of `release.yml` (it runs right
+  before packaging; a non-zero exit or `fa_smoke.log` fails the job — a
+  build with a broken GUI stack cannot be attached to the release).
+
+## 0.1.0 — Sprint 3 (finished program)
 
 ### Graphical interface (`ui/` + `bridge.py`)
 - Native `pywebview` window (`python main.py gui`); the interface is clean

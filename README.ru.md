@@ -116,9 +116,9 @@ csv/tsv/json; выход docx, html, md, epub, txt, rtf, odt (RTF — тольк
 
 ## Быстрый старт
 
-**Windows (без Python):** готовая сборка — на странице
-[релизов](../../releases): `FileAnvil-<версия>-windows-x64.zip`; распакуйте
-в любую папку и запустите `FileAnvil.exe`.
+**Windows (без Python):** возьмите `FileAnvil-<версия>-win64-setup.exe` на
+странице [релизов](../../releases) и установите — далее, далее, готово.
+Мастер двуязычный (EN/RU) и по ходу проверяет наличие WebView2 Runtime.
 
 Из исходников:
 
@@ -128,6 +128,7 @@ pip install -r requirements.txt
 python main.py gui                  # графический интерфейс (Спринт 3)
 python main.py status               # какие модули уже установлены
 python main.py demo                 # самопроверка ядра: PDF, изображения, OCR
+python main.py smoke                # безоконная проверка GUI-стека (гейт CI)
 python main.py ensure ocr_cyrillic  # докачать языковой пакет OCR (≈9 МБ)
 python main.py ocr scan.png --lang ru+en --out docx
 python main.py convert-media video.mp4 --to mp3 --quality 8
@@ -144,16 +145,17 @@ FFmpeg и Pandoc для двух последних команд ставить 
 
 | Путь | Назначение |
 | --- | --- |
-| `core/coreConverter.py` | Встроенное ядро: операции PDF (pymupdf/pypdf), изображения (Pillow/cairosvg), OCR (rapidocr) |
-| `core/__init__.py` | Публичный API ядра |
-| `engineManager.py` | Менеджер модулей: проверка, зеркала, асинхронная докачка с прогрессом |
-| `cliRunner.py` | Обертка над CLI FFmpeg/Pandoc: парсинг прогресса, отмена, convert_media / convert_document |
-| `bridge.py` | Мост Python↔JS для GUI: js_api, фоновые операции, события прогресса, диалоги файлов |
+| `app/core/` | Встроенное ядро: операции PDF (pymupdf/pypdf), изображения (Pillow/cairosvg), OCR (rapidocr) |
+| `app/engineManager.py` | Менеджер модулей: проверка, зеркала, асинхронная докачка с прогрессом |
+| `app/cliRunner.py` | Обертка над CLI FFmpeg/Pandoc: парсинг прогресса, отмена, convert_media / convert_document |
+| `app/bridge.py` | Мост Python↔JS для GUI: js_api, фоновые операции, события прогресса, диалоги файлов |
+| `app/config.py` | Пути (с учётом упаковки PyInstaller), версия, константы сети |
+| `main.py` | Точка входа: `gui` (по умолчанию при запуске без аргументов) + CLI `status / ensure / smoke / ocr / convert-media / convert-doc / demo` |
 | `ui/` | Интерфейс: `index.html` + `styles.css` + `app.js` (Bento Grid, темы, RU/EN, демо-режим) |
-| `config.py` | Пути (с учётом упаковки PyInstaller), версия, константы сети |
-| `main.py` | Точка входа: `gui` (по умолчанию при запуске без аргументов) + CLI `status / ensure / ocr / convert-media / convert-doc / demo` |
+| `installer/` | Скрипт Inno Setup (`FileAnvil.iss`) и `FileAnvil.exe.config` (фикс `.NET loadFromRemoteSources`) |
+| `docs/` | Заметки релизов по версиям: `RELEASE-<версия>.md` (EN, тело релиза) + `RELEASE-<версия>.ru.md` |
 | `FileAnvil.spec`, `assets/icon.ico` | Рецепт сборки PyInstaller (one-dir, оконное приложение) и иконка приложения |
-| `.github/workflows/` | CI: `ci.yml` (синтаксис, согласованность версий, demo ядра), `release.yml` (Windows-EXE для релизов) |
+| `.github/workflows/` | CI: `ci.yml` (синтаксис, согласованность версий, demo + smoke), `release.yml` (установщик Windows для релизов) |
 | `bin/`, `models/` | Движки FFmpeg/Pandoc и модели OCR — докачиваются сами, в репозитории не хранятся |
 | `requirements.txt`, `CHANGELOG.md` | Зависимости и чейнжлог версий |
 
@@ -165,23 +167,26 @@ FFmpeg и Pandoc для двух последних команд ставить 
 - FFmpeg и Pandoc ставить не нужно — программа докачает их сама при первом
   использовании видео/аудио или конвертации документов
 
-## Сборка портативного EXE для Windows (PyInstaller)
+## Сборка установщика для Windows (PyInstaller + Inno Setup)
 
 Релизную сборку делает GitHub Actions на `windows-latest`
-([release.yml](.github/workflows/release.yml)): тег `v0.1.0` →
-`FileAnvil-0.1.0-windows-x64.zip` (оконный `FileAnvil.exe`, сборка one-dir)
-+ `SHA256SUMS.txt`, автоматически прикрепляются к релизу.
+([release.yml](.github/workflows/release.yml)): тег `v0.2.0` → сборка
+PyInstaller one-dir → гейт `smoke` (`FileAnvil.exe smoke`, безоконная
+проверка GUI-стека) → Inno Setup → `FileAnvil-0.2.0-win64-setup.exe` +
+`SHA256SUMS.txt`, автоматически прикрепляются к релизу.
 
 Локальная сборка из корня репозитория:
 
 ```bash
-pyinstaller FileAnvil.spec --noconfirm   # результат: dist/FileAnvil/FileAnvil(.exe)
+pyinstaller FileAnvil.spec --noconfirm            # результат: dist/FileAnvil/FileAnvil(.exe)
+iscc installer/FileAnvil.iss /DAPP_VERSION=0.2.0  # результат: dist-installer/*.exe
 ```
 
 Спека упаковывает интерфейс (`ui/`), data-файлы rapidocr/python-docx и
 Windows-бэкенды pywebview; `bin/` и `models/` в сборку не входят — движки
 программа докачивает сама при первом запуске (Zero Setup). Диагностическая
-сборка с консолью (чтобы из `dist/` запускались `version` / `status` / `demo`):
+сборка с консолью (чтобы из `dist/` запускались `version` / `status` /
+`demo` / `smoke`):
 
 ```bash
 FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
@@ -190,15 +195,16 @@ FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
 ## Релизы
 
 - Версии: **0.0.1** → Спринт 1, **0.0.2** → Спринт 2, **0.1.0** → готовая
-  программа (Спринт 3, GUI); промежуточные спринты публикуются как pre-release.
-- В каждом релизе — портативная сборка для Windows:
-  `FileAnvil-<версия>-windows-x64.zip` — распаковать в любую папку и запустить
-  `FileAnvil.exe` (Windows 10/11 с WebView2, который входит в систему).
-  Контрольные суммы: `SHA256SUMS.txt`; архивы исходников GitHub прикрепляет
+  программа (Спринт 3, GUI), **0.2.0** → установщик и исправление запуска
+  (Спринт 4); до 1.0 релизы публикуются с флагом GitHub prerelease
+  (без каких-либо надписей о пререлизе).
+- В каждом релизе — установщик Windows `FileAnvil-<версия>-win64-setup.exe`
+  (x64) и `SHA256SUMS.txt`; архивы исходников GitHub прикрепляет
   автоматически.
-- Название релиза — просто `FileAnvil <версия>`; в описании — двуязычные
-  заметки версии (см. [CHANGELOG.ru.md](CHANGELOG.ru.md) и
-  [docs/release-notes-v0.1.0.md](docs/release-notes-v0.1.0.md)).
+- Название релиза — просто `FileAnvil <версия>`; заметки живут в
+  `docs/RELEASE-<версия>.md` (английский — тело релиза) со ссылкой на
+  `docs/RELEASE-<версия>.ru.md` (русский) — схема как в WARPScoutGUI.
+  Чейнжлог версий: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
 ## Безопасность
 

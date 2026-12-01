@@ -120,9 +120,9 @@ no external requests, no web fonts — the interface works fully offline.
 
 ## Quick start
 
-**Windows (no Python needed):** grab the ready build from
-[Releases](../../releases) — `FileAnvil-<version>-windows-x64.zip`; unpack it
-into any folder and run `FileAnvil.exe`.
+**Windows (no Python needed):** grab `FileAnvil-<version>-win64-setup.exe`
+from [Releases](../../releases) and install — next, next, done. The wizard is
+bilingual (EN/RU) and checks for the WebView2 Runtime on the way.
 
 From sources:
 
@@ -132,6 +132,7 @@ pip install -r requirements.txt
 python main.py gui                  # graphical interface (Sprint 3)
 python main.py status               # which modules are already installed
 python main.py demo                 # core self-check: PDF, images, OCR
+python main.py smoke                # headless check of the GUI stack (CI gate)
 python main.py ensure ocr_cyrillic  # download the OCR language pack (≈9 MB)
 python main.py ocr scan.png --lang ru+en --out docx
 python main.py convert-media video.mp4 --to mp3 --quality 8
@@ -148,16 +149,17 @@ and continues the conversion.
 
 | Path | Purpose |
 | --- | --- |
-| `core/coreConverter.py` | Built-in core: PDF ops (pymupdf/pypdf), images (Pillow/cairosvg), OCR (rapidocr) |
-| `core/__init__.py` | Public API of the core |
-| `engineManager.py` | Module manager: checks, mirrors, async downloads with progress |
-| `cliRunner.py` | FFmpeg/Pandoc CLI wrapper: progress parsing, cancellation, convert_media / convert_document |
-| `bridge.py` | Python↔JS bridge for the GUI: js_api, background ops, progress events, file dialogs |
+| `app/core/` | Built-in core: PDF ops (pymupdf/pypdf), images (Pillow/cairosvg), OCR (rapidocr) |
+| `app/engineManager.py` | Module manager: checks, mirrors, async downloads with progress |
+| `app/cliRunner.py` | FFmpeg/Pandoc CLI wrapper: progress parsing, cancellation, convert_media / convert_document |
+| `app/bridge.py` | Python↔JS bridge for the GUI: js_api, background ops, progress events, file dialogs |
+| `app/config.py` | Paths (PyInstaller-aware), version, network constants |
+| `main.py` | Entry point: `gui` (default on a bare launch) + CLI `status / ensure / smoke / ocr / convert-media / convert-doc / demo` |
 | `ui/` | Interface: `index.html` + `styles.css` + `app.js` (Bento Grid, themes, RU/EN, demo mode) |
-| `config.py` | Paths (PyInstaller-aware), version, network constants |
-| `main.py` | Entry point: `gui` (default on a bare launch) + CLI `status / ensure / ocr / convert-media / convert-doc / demo` |
+| `installer/` | Inno Setup script (`FileAnvil.iss`) and `FileAnvil.exe.config` (the `.NET loadFromRemoteSources` fix) |
+| `docs/` | Per-version release notes: `RELEASE-<version>.md` (EN, release body) + `RELEASE-<version>.ru.md` |
 | `FileAnvil.spec`, `assets/icon.ico` | PyInstaller build recipe (one-dir, windowed) and the app icon |
-| `.github/workflows/` | CI: `ci.yml` (syntax, version consistency, core demo), `release.yml` (Windows EXE for releases) |
+| `.github/workflows/` | CI: `ci.yml` (syntax, version consistency, demo + smoke), `release.yml` (Windows installer for releases) |
 | `bin/`, `models/` | FFmpeg/Pandoc engines and OCR models — downloaded by the app, not stored in the repository |
 | `requirements.txt`, `CHANGELOG.md` | Dependencies and the version changelog |
 
@@ -169,23 +171,26 @@ and continues the conversion.
 - FFmpeg and Pandoc do not need to be installed — the app downloads them
   itself on first use of video/audio or document conversion
 
-## Building a portable Windows EXE (PyInstaller)
+## Building the Windows installer (PyInstaller + Inno Setup)
 
 The release build is produced by GitHub Actions on `windows-latest`
-([release.yml](.github/workflows/release.yml)): tag `v0.1.0` →
-`FileAnvil-0.1.0-windows-x64.zip` (windowed `FileAnvil.exe`, one-dir build)
-+ `SHA256SUMS.txt`, attached to the release automatically.
+([release.yml](.github/workflows/release.yml)): tag `v0.2.0` → PyInstaller
+one-dir build → `smoke` gate (`FileAnvil.exe smoke`, a headless check of the
+GUI stack) → Inno Setup → `FileAnvil-0.2.0-win64-setup.exe` +
+`SHA256SUMS.txt`, attached to the release automatically.
 
 A local build from the repo root:
 
 ```bash
-pyinstaller FileAnvil.spec --noconfirm   # result: dist/FileAnvil/FileAnvil(.exe)
+pyinstaller FileAnvil.spec --noconfirm            # result: dist/FileAnvil/FileAnvil(.exe)
+iscc installer/FileAnvil.iss /DAPP_VERSION=0.2.0  # result: dist-installer/*.exe
 ```
 
 The spec bundles the interface (`ui/`), the rapidocr/DOCX data files and the
 pywebview Windows backends; `bin/` and `models/` stay out of the build —
 the app downloads the engines itself on first run (Zero Setup). A diagnostic
-build with a console (to run `version` / `status` / `demo` from `dist/`):
+build with a console (to run `version` / `status` / `demo` / `smoke` from
+`dist/`):
 
 ```bash
 FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
@@ -194,14 +199,16 @@ FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
 ## Releases
 
 - Versions: **0.0.1** → Sprint 1, **0.0.2** → Sprint 2, **0.1.0** → finished
-  program (Sprint 3, GUI); intermediate sprints are published as pre-releases.
-- Every release ships a portable Windows build: `FileAnvil-<version>-windows-x64.zip`
-  — unpack anywhere and run `FileAnvil.exe` (Windows 10/11 with WebView2,
-  which is a part of the system). Checksums: `SHA256SUMS.txt`; GitHub also
-  attaches the source archives automatically.
-- The release title is simply `FileAnvil <version>`; the description is the
-  bilingual version notes (see [CHANGELOG.md](CHANGELOG.md) and
-  [docs/release-notes-v0.1.0.md](docs/release-notes-v0.1.0.md)).
+  program (Sprint 3, GUI), **0.2.0** → installer and the launch fix
+  (Sprint 4); until 1.0 releases are published with the GitHub prerelease
+  flag (without any "pre-release" wording).
+- Every release ships the Windows installer `FileAnvil-<version>-win64-setup.exe`
+  (x64) and `SHA256SUMS.txt`; GitHub also attaches the source archives
+  automatically.
+- The release title is simply `FileAnvil <version>`; the notes live in
+  `docs/RELEASE-<version>.md` (English, the release body) with a link to
+  `docs/RELEASE-<version>.ru.md` (Russian) — the same scheme as WARPScoutGUI.
+  The version changelog: [CHANGELOG.md](CHANGELOG.md).
 
 ## Security
 
