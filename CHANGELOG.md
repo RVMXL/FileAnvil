@@ -50,9 +50,30 @@ Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
 ### Entry point (`main.py`)
 - New `gui` command — launches the window (pywebview is imported lazily;
-  without the library the CLI commands keep working).
+  without the library the CLI commands keep working). A bare launch without
+  arguments (a double click on `FileAnvil.exe`, an empty `python main.py`)
+  opens the GUI instead of the parser error.
+- `config.py`: in a frozen build the app data (`bin/`, `models/`,
+  `settings.json`) stays next to the executable, while the bundled resources
+  (`ui/`) are resolved via `sys._MEIPASS` (PyInstaller 6 puts them into
+  `_internal/`).
 - All Sprint 1–2 commands (`status`, `ensure`, `demo`, `ocr`,
   `convert-media`, `convert-doc`) are preserved unchanged.
+
+### Portable Windows build (`FileAnvil.spec` + GitHub Actions)
+- The release ships the full app as a portable EXE: `FileAnvil-<version>-windows-x64.zip`
+  with a windowed `FileAnvil.exe` (one-dir, no console window, icon and a
+  version resource in the file properties) — GUI + core + OCR; FFmpeg/Pandoc
+  are downloaded by the app itself on first use (Zero Setup).
+- `FileAnvil.spec`: one-dir build with the interface (`ui/`), the rapidocr
+  and python-docx data files, the pywebview Windows backends
+  (winforms/edgechromium + pythonnet) and the onnxruntime libraries; heavy
+  unused packages are excluded (`scipy`, `numba`, …); `FA_CONSOLE=1` builds
+  a diagnostic variant with a console; `FA_VERSION_FILE` adds version info.
+- `release.yml` (windows-latest, Python 3.12): cairo DLLs from MSYS2 for SVG
+  input, zip packaging and `SHA256SUMS.txt` attached to the release
+  automatically; the tag `v*` is the trigger, `workflow_dispatch` is the
+  manual fallback; the release body (bilingual) is not overwritten.
 
 ### Verified before release (live runs)
 - `python main.py demo` — PASS=16, FAIL=0 (core regression).
@@ -69,6 +90,11 @@ Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
   tool screen + adding files, the module modal → install → automatic
   resume → results, dark theme + EN locale, 375 px mobile layout (no
   horizontal scroll) — no console errors.
+- Local PyInstaller 6 validation build (Linux, the `FA_CONSOLE=1` variant):
+  the `version` and `status` commands and the `demo` self-check run from
+  `dist/FileAnvil/` — PASS=13, FAIL=0 (the OCR block correctly asks for the
+  language pack download, since `models/` is not bundled); `ui/`, rapidocr
+  and DOCX data confirmed in the bundle.
 
 ## 0.0.2 — Sprint 2
 

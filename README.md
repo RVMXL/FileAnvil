@@ -120,6 +120,12 @@ no external requests, no web fonts — the interface works fully offline.
 
 ## Quick start
 
+**Windows (no Python needed):** grab the ready build from
+[Releases](../../releases) — `FileAnvil-<version>-windows-x64.zip`; unpack it
+into any folder and run `FileAnvil.exe`.
+
+From sources:
+
 ```bash
 pip install -r requirements.txt
 
@@ -149,7 +155,9 @@ and continues the conversion.
 | `bridge.py` | Python↔JS bridge for the GUI: js_api, background ops, progress events, file dialogs |
 | `ui/` | Interface: `index.html` + `styles.css` + `app.js` (Bento Grid, themes, RU/EN, demo mode) |
 | `config.py` | Paths (PyInstaller-aware), version, network constants |
-| `main.py` | Entry point: `gui` + CLI `status / ensure / ocr / convert-media / convert-doc / demo` |
+| `main.py` | Entry point: `gui` (default on a bare launch) + CLI `status / ensure / ocr / convert-media / convert-doc / demo` |
+| `FileAnvil.spec`, `assets/icon.ico` | PyInstaller build recipe (one-dir, windowed) and the app icon |
+| `.github/workflows/` | CI: `ci.yml` (syntax, version consistency, core demo), `release.yml` (Windows EXE for releases) |
 | `bin/`, `models/` | FFmpeg/Pandoc engines and OCR models — downloaded by the app, not stored in the repository |
 | `requirements.txt`, `CHANGELOG.md` | Dependencies and the version changelog |
 
@@ -161,21 +169,39 @@ and continues the conversion.
 - FFmpeg and Pandoc do not need to be installed — the app downloads them
   itself on first use of video/audio or document conversion
 
-## Building a single executable
+## Building a portable Windows EXE (PyInstaller)
+
+The release build is produced by GitHub Actions on `windows-latest`
+([release.yml](.github/workflows/release.yml)): tag `v0.1.0` →
+`FileAnvil-0.1.0-windows-x64.zip` (windowed `FileAnvil.exe`, one-dir build)
++ `SHA256SUMS.txt`, attached to the release automatically.
+
+A local build from the repo root:
 
 ```bash
-pyinstaller --onefile --add-data "ui:ui" main.py   # Windows: "ui;ui"
+pyinstaller FileAnvil.spec --noconfirm   # result: dist/FileAnvil/FileAnvil(.exe)
 ```
 
-The `bin/` and `models/` folders are created next to the exe on first run
-(see the PyInstaller branch in `config.py`).
+The spec bundles the interface (`ui/`), the rapidocr/DOCX data files and the
+pywebview Windows backends; `bin/` and `models/` stay out of the build —
+the app downloads the engines itself on first run (Zero Setup). A diagnostic
+build with a console (to run `version` / `status` / `demo` from `dist/`):
+
+```bash
+FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
+```
 
 ## Releases
 
 - Versions: **0.0.1** → Sprint 1, **0.0.2** → Sprint 2, **0.1.0** → finished
   program (Sprint 3, GUI); intermediate sprints are published as pre-releases.
-- The release title is simply `FileAnvil <version>`; the release description
-  contains the version changelog (see [CHANGELOG.md](CHANGELOG.md)).
+- Every release ships a portable Windows build: `FileAnvil-<version>-windows-x64.zip`
+  — unpack anywhere and run `FileAnvil.exe` (Windows 10/11 with WebView2,
+  which is a part of the system). Checksums: `SHA256SUMS.txt`; GitHub also
+  attaches the source archives automatically.
+- The release title is simply `FileAnvil <version>`; the description is the
+  bilingual version notes (see [CHANGELOG.md](CHANGELOG.md) and
+  [docs/release-notes-v0.1.0.md](docs/release-notes-v0.1.0.md)).
 
 ## Security
 

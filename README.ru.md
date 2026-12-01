@@ -116,6 +116,12 @@ csv/tsv/json; выход docx, html, md, epub, txt, rtf, odt (RTF — тольк
 
 ## Быстрый старт
 
+**Windows (без Python):** готовая сборка — на странице
+[релизов](../../releases): `FileAnvil-<версия>-windows-x64.zip`; распакуйте
+в любую папку и запустите `FileAnvil.exe`.
+
+Из исходников:
+
 ```bash
 pip install -r requirements.txt
 
@@ -145,7 +151,9 @@ FFmpeg и Pandoc для двух последних команд ставить 
 | `bridge.py` | Мост Python↔JS для GUI: js_api, фоновые операции, события прогресса, диалоги файлов |
 | `ui/` | Интерфейс: `index.html` + `styles.css` + `app.js` (Bento Grid, темы, RU/EN, демо-режим) |
 | `config.py` | Пути (с учётом упаковки PyInstaller), версия, константы сети |
-| `main.py` | Точка входа: `gui` + CLI `status / ensure / ocr / convert-media / convert-doc / demo` |
+| `main.py` | Точка входа: `gui` (по умолчанию при запуске без аргументов) + CLI `status / ensure / ocr / convert-media / convert-doc / demo` |
+| `FileAnvil.spec`, `assets/icon.ico` | Рецепт сборки PyInstaller (one-dir, оконное приложение) и иконка приложения |
+| `.github/workflows/` | CI: `ci.yml` (синтаксис, согласованность версий, demo ядра), `release.yml` (Windows-EXE для релизов) |
 | `bin/`, `models/` | Движки FFmpeg/Pandoc и модели OCR — докачиваются сами, в репозитории не хранятся |
 | `requirements.txt`, `CHANGELOG.md` | Зависимости и чейнжлог версий |
 
@@ -157,21 +165,40 @@ FFmpeg и Pandoc для двух последних команд ставить 
 - FFmpeg и Pandoc ставить не нужно — программа докачает их сама при первом
   использовании видео/аудио или конвертации документов
 
-## Сборка одного исполняемого файла
+## Сборка портативного EXE для Windows (PyInstaller)
+
+Релизную сборку делает GitHub Actions на `windows-latest`
+([release.yml](.github/workflows/release.yml)): тег `v0.1.0` →
+`FileAnvil-0.1.0-windows-x64.zip` (оконный `FileAnvil.exe`, сборка one-dir)
++ `SHA256SUMS.txt`, автоматически прикрепляются к релизу.
+
+Локальная сборка из корня репозитория:
 
 ```bash
-pyinstaller --onefile --add-data "ui:ui" main.py   # Windows: "ui;ui"
+pyinstaller FileAnvil.spec --noconfirm   # результат: dist/FileAnvil/FileAnvil(.exe)
 ```
 
-Папки `bin/` и `models/` создаются рядом с exe при первом запуске
-(см. ветку PyInstaller в `config.py`).
+Спека упаковывает интерфейс (`ui/`), data-файлы rapidocr/python-docx и
+Windows-бэкенды pywebview; `bin/` и `models/` в сборку не входят — движки
+программа докачивает сама при первом запуске (Zero Setup). Диагностическая
+сборка с консолью (чтобы из `dist/` запускались `version` / `status` / `demo`):
+
+```bash
+FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
+```
 
 ## Релизы
 
 - Версии: **0.0.1** → Спринт 1, **0.0.2** → Спринт 2, **0.1.0** → готовая
   программа (Спринт 3, GUI); промежуточные спринты публикуются как pre-release.
-- Название релиза — просто `FileAnvil <версия>`; в описании релиза —
-  чейнжлог версии (см. [CHANGELOG.ru.md](CHANGELOG.ru.md)).
+- В каждом релизе — портативная сборка для Windows:
+  `FileAnvil-<версия>-windows-x64.zip` — распаковать в любую папку и запустить
+  `FileAnvil.exe` (Windows 10/11 с WebView2, который входит в систему).
+  Контрольные суммы: `SHA256SUMS.txt`; архивы исходников GitHub прикрепляет
+  автоматически.
+- Название релиза — просто `FileAnvil <версия>`; в описании — двуязычные
+  заметки версии (см. [CHANGELOG.ru.md](CHANGELOG.ru.md) и
+  [docs/release-notes-v0.1.0.md](docs/release-notes-v0.1.0.md)).
 
 ## Безопасность
 
