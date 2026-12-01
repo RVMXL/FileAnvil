@@ -1,0 +1,40 @@
+# -*- coding: utf-8 -*-
+"""
+config — общие константы и пути проекта FileAnvil.
+
+Универсальный локальный конвертер и менеджер файлов («Zero Setup»):
+базовые операции с PDF/изображениями работают из коробки, а тяжёлые
+движки (FFmpeg, Pandoc) и языковые модели OCR докачиваются самой
+программой в один клик в папки ./bin и ./models.
+
+Версионирование (см. CHANGELOG.md):
+    0.0.1 — Спринт 1: архитектура, встроенное ядро, менеджер модулей, OCR RU/EN;
+    0.0.2 — Спринт 2: cliRunner — обертка над FFmpeg/Pandoc с парсингом прогресса;
+    0.1.0 — Спринт 3: современный GUI на HTML/CSS/JS — первая «готовая программа».
+            Версия 0.1.0 НЕ присваивается промежуточным спринтам.
+"""
+import sys
+from pathlib import Path
+
+APP_NAME = "FileAnvil"
+
+# Текущая версия — Спринт 1. 0.1.0 будет присвоена только готовой программе
+# после Спринта 3 (спринт 1 != 0.1.0).
+APP_VERSION = "0.0.1"
+APP_SPRINT = 1
+
+if getattr(sys, "frozen", False):
+    # Приложение упаковано PyInstaller: держим данные рядом с исполняемым файлом,
+    # чтобы программа оставалась полностью портативной.
+    BASE_DIR = Path(sys.executable).resolve().parent
+else:
+    BASE_DIR = Path(__file__).resolve().parent
+
+BIN_DIR = BASE_DIR / "bin"        # портативные движки: ffmpeg(.exe), pandoc(.exe)
+MODELS_DIR = BASE_DIR / "models"  # ONNX-модели OCR и словари символов
+UI_DIR = BASE_DIR / "ui"          # интерфейс HTML/CSS/JS (появится в Спринте 3)
+
+USER_AGENT = f"{APP_NAME}/{APP_VERSION} (portable module downloader)"
+
+CHUNK_SIZE = 1 << 16              # 64 КБ — буфер загрузки
+DOWNLOAD_TIMEOUT = 60             # сек — таймаут соединения при докачке модулей
