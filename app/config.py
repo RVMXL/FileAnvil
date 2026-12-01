@@ -10,17 +10,18 @@ config — общие константы и пути проекта FileAnvil.
 Версионирование (см. CHANGELOG.md):
     0.0.1 — Спринт 1: архитектура, встроенное ядро, менеджер модулей, OCR RU/EN;
     0.0.2 — Спринт 2: cliRunner — обертка над FFmpeg/Pandoc с парсингом прогресса;
-    0.1.0 — Спринт 3: современный GUI на HTML/CSS/JS — первая «готовая программа».
-            Версия 0.1.0 НЕ присваивается промежуточным спринтам.
+    0.1.0 — Спринт 3: современный GUI на HTML/CSS/JS — первая «готовая программа»;
+    0.2.0 — Спринт 4: установщик для Windows вместо портабл-zip и исправление
+            запуска exe (pythonnet, .NET «удалённый источник»), пакет app/.
 """
 import sys
 from pathlib import Path
 
 APP_NAME = "FileAnvil"
 
-# Текущая версия — Спринт 3 (GUI). 0.1.0 присваивается готовой программе.
-APP_VERSION = "0.1.0"
-APP_SPRINT = 3
+# Текущая версия — Спринт 4 (установщик + фикс запуска + структура пакета app/).
+APP_VERSION = "0.2.0"
+APP_SPRINT = 4
 
 if getattr(sys, "frozen", False):
     # Приложение упаковано PyInstaller: данные программы (bin/, models/,
@@ -30,12 +31,14 @@ if getattr(sys, "frozen", False):
     BASE_DIR = Path(sys.executable).resolve().parent
     BUNDLE_DIR = Path(getattr(sys, "_MEIPASS", BASE_DIR))
 else:
-    BASE_DIR = Path(__file__).resolve().parent
+    # пакет app/ лежит в корне проекта — база на уровень выше пакета
+    BASE_DIR = Path(__file__).resolve().parent.parent
     BUNDLE_DIR = BASE_DIR
 
 BIN_DIR = BASE_DIR / "bin"        # портативные движки: ffmpeg(.exe), pandoc(.exe)
 MODELS_DIR = BASE_DIR / "models"  # ONNX-модели OCR и словари символов
 UI_DIR = BUNDLE_DIR / "ui"        # интерфейс HTML/CSS/JS (Спринт 3)
+ASSETS_DIR = BUNDLE_DIR / "assets"  # иконка и прочие ресурсы приложения
 
 # Настройки GUI (тема, язык) — рядом с программой, в духе портативности.
 SETTINGS_PATH = BASE_DIR / "settings.json"

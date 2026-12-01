@@ -5,7 +5,7 @@ core — встроенное ядро конвертации (работает 
 Публичный API Спринта 1 реэкспортируется здесь, чтобы GUI и кли runner
 импортировали операции коротко: `from core import merge_pdfs, ...`.
 """
-from core.coreConverter import (
+from .coreConverter import (
     NeedsModuleError,
     compress_image,
     compress_pdf,

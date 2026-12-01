@@ -1,5 +1,5 @@
 # ============================================================
-# FileAnvil — зависимости (Спринт 3, версия 0.1.0)
+# FileAnvil — зависимости (Спринт 4, версия 0.2.0)
 # Python 3.11+ (разработка и сборка: Python 3.11–3.12)
 # ============================================================
 
@@ -15,5 +15,12 @@ python-docx>=1.1.0         # сохранение результата OCR в .d
 
 # ----- GUI и упаковка (pywebview — окно Спринта 3; PyInstaller — сборка) -----
 pywebview>=5.0             # нативное окно для HTML/CSS/JS интерфейса
-pythonnet>=3.0.3; sys_platform == "win32"  # бэкенд pywebview на Windows (WinForms + WebView2)
+# pythonnet/clr_loader — бэкенд pywebview на Windows (WinForms + WebView2).
+# Пин: pythonnet 3.1+ переписал .NET-хостинг (курс на .NET 8), и в связке с
+# clr_loader 0.3.x замороженная сборка PyInstaller на части машин падает с
+# «Failed to resolve Python.Runtime.Loader.Initialize». Проверенная пара
+# 2024–2026 годов — pythonnet 3.0.5 + clr_loader 0.2.x; вместе с ней
+# распространяется installer/FileAnvil.exe.config (loadFromRemoteSources).
+pythonnet>=3.0.5,<3.1; sys_platform == "win32"
+clr_loader>=0.2.7,<0.3.0; sys_platform == "win32"
 pyinstaller>=6.6.0         # упаковка в один исполняемый файл

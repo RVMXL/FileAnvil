@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Union
 
-import config
+from . import config
 
 log = logging.getLogger("engineManager")
 

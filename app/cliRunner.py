@@ -41,9 +41,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence, Union
 
-import config
-from core.coreConverter import NeedsModuleError, _raise_needs_module
-from engineManager import engine_manager
+from . import config
+from .core.coreConverter import NeedsModuleError, _raise_needs_module
+from .engineManager import engine_manager
 
 log = logging.getLogger("cliRunner")
 

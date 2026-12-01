@@ -7,7 +7,11 @@ venv/
 # PyInstaller
 build/
 dist/
+dist-installer/
 *.spec.bak
+
+# Лог безоконной проверки GUI-стека (main.py smoke)
+fa_smoke.log
 
 # Портативные движки и модели: докачиваются программой сами (Zero Setup),
 # в репозитории не хранятся

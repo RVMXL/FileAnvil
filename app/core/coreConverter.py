@@ -27,8 +27,8 @@ import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
-import config
-from engineManager import engine_manager
+from .. import config
+from ..engineManager import engine_manager
 
 import fitz  # pymupdf
 import numpy as np

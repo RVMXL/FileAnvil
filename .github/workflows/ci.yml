@@ -1,6 +1,6 @@
-# FileAnvil — CI (v0.1.0).
-# Проверяет: синтаксис всего Python-кода и интерфейса ui/app.js,
-# согласованность версии (config.py — единый источник; CHANGELOG и тег v*),
+# FileAnvil — CI (v0.2.0).
+# Проверяет: синтаксис всего Python-кода (пакет app/) и интерфейса ui/app.js,
+# согласованность версии (app/config.py — единый источник; CHANGELOG и тег v*),
 # смоук-тест встроенного ядра (main.py demo; OCR-блок пропускается без
 # моделей в репозитории — обязателен только FAIL=0).
 # Запуск: пуш в main, теги v*, PR.
@@ -31,8 +31,9 @@ jobs:
 
       - name: python -m py_compile (весь Python-код)
         run: |
-          python3 -m py_compile bridge.py cliRunner.py config.py \
-            engineManager.py main.py core/__init__.py core/coreConverter.py
+          python3 -m py_compile main.py \
+            app/bridge.py app/cliRunner.py app/config.py app/engineManager.py \
+            app/core/__init__.py app/core/coreConverter.py
 
       - name: node --check (интерфейс ui/app.js)
         run: node --check ui/app.js
@@ -42,7 +43,7 @@ jobs:
           python3 - <<'PY'
           import os, re, sys
           sys.path.insert(0, ".")
-          import config
+          from app import config
           for changelog in ("CHANGELOG.md", "CHANGELOG.ru.md"):
               m = re.search(r"^## (\d+\.\d+\.\d+)",
                             open(changelog, encoding="utf-8").read(), re.M)
@@ -64,3 +65,6 @@ jobs:
           python3 main.py version
           python3 main.py demo | tee /tmp/demo.log
           grep -q "FAIL=0" /tmp/demo.log || { echo "demo провален"; exit 1; }
+      # Безоконная проверка GUI-стека (main.py smoke) здесь не прогоняется:
+      # на ubuntu-раннере нет PyGObject/Qt, её выполняет release.yml на
+      # замороженном Windows-exe перед упаковкой.

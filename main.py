@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-main.py — точка входа FileAnvil (v0.1.0, Спринт 3: GUI).
+main.py — точка входа FileAnvil (v0.2.0, Спринт 4: установщик, фикс запуска).
 
 Графический интерфейс (HTML/CSS/JS в ./ui, окно pywebview, мост bridge.Api):
 
@@ -13,6 +13,8 @@ main.py — точка входа FileAnvil (v0.1.0, Спринт 3: GUI).
     python main.py ensure ffmpeg|pandoc|ocr_cyrillic [--force]
                                               — докачка модуля с прогресс-баром
     python main.py demo                       — самопроверка ядра (PDF/изображения/OCR)
+    python main.py smoke                      — безоконная проверка GUI-стека
+                                              (pywebview/pythonnet), для CI
     python main.py ocr <файл> [--lang ru+en] [--out txt|docx|searchable_pdf]
                                               — распознать скан/фото
     python main.py convert-media <файл> --to mp3|mp4|webm|gif|...
@@ -30,17 +32,17 @@ import tempfile
 import traceback
 from pathlib import Path
 
-import config
+from app import config
 import fitz
-from engineManager import MODULES, PLATFORM, engine_manager
-from cliRunner import (
+from app.engineManager import MODULES, PLATFORM, engine_manager
+from app.cliRunner import (
     CliError,
     DOC_OUTPUT,
     MEDIA_TARGETS,
     convert_document,
     convert_media,
 )
-from core import (
+from app.core import (
     NeedsModuleError,
     compress_pdf,
     convert_image,
@@ -76,7 +78,7 @@ def cmd_gui(_args) -> int:
         print("  (на Linux также нужна библиотека GTK или QT для нативного окна)")
         return 1
 
-    from bridge import Api
+    from app.bridge import Api
     api = Api()
     window = webview.create_window(
         f"{config.APP_NAME} {config.APP_VERSION}",
@@ -94,8 +96,34 @@ def cmd_gui(_args) -> int:
 def cmd_version(_args) -> int:
     print(f"{config.APP_NAME} {config.APP_VERSION} (Спринт {config.APP_SPRINT})")
     print("План версий: 0.0.1 -> Спринт 1, 0.0.2 -> Спринт 2, "
-          "0.1.0 -> готовая программа (Спринт 3, GUI).")
+          "0.1.0 -> готовая программа (Спринт 3, GUI), "
+          "0.2.0 -> установщик и исправление запуска (Спринт 4).")
     return 0
+
+
+def cmd_smoke(_args) -> int:
+    """Безоконная проверка GUI-стека — гейт сборки в CI (release.yml).
+
+    Ровно та цепочка, которая ломалась у пользователей: импорт pywebview и
+    выбор платформенного бэкенда (на Windows — pythonnet/WinForms через
+    clr_loader). Окно не создаётся, цикл сообщений не запускается. У оконной
+    сборки stdout нет, поэтому любая ошибка пишется в fa_smoke.log рядом
+    с программой, а код возврата (не 0) останавливает workflow.
+    """
+    log_path = config.BASE_DIR / "fa_smoke.log"
+    try:
+        import sys as _sys
+        import webview
+        from webview.guilib import initialize as _guilib_initialize
+        _guilib_initialize()       # импортирует бэкенд платформы без окна
+        backend = getattr(_sys.modules.get("webview.guilib"), "guilib", None)
+        name = getattr(backend, "__name__", "?")
+        print(f"smoke OK: pywebview, backend={name}")
+        return 0
+    except BaseException:
+        import traceback as _tb
+        log_path.write_text(_tb.format_exc(), encoding="utf-8")
+        return 1
 
 
 def cmd_status(_args) -> int:
@@ -397,6 +425,8 @@ def build_parser() -> argparse.ArgumentParser:
     cdoc.set_defaults(func=cmd_convert_doc)
 
     sub.add_parser("demo", help="самопроверка встроенного ядра").set_defaults(func=cmd_demo)
+    sub.add_parser("smoke", help="безоконная проверка GUI-стека "
+                                 "(pywebview + бэкенд платформы)").set_defaults(func=cmd_smoke)
     return parser
 
 

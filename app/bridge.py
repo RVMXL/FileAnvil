@@ -42,8 +42,8 @@ import uuid
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Sequence
 
-import config
-from cliRunner import (
+from . import config
+from .cliRunner import (
     CliError,
     CliTask,
     DOC_INPUT_EXTS,
@@ -52,7 +52,7 @@ from cliRunner import (
     convert_document,
     convert_media,
 )
-from core import (
+from .core import (
     NeedsModuleError,
     compress_image,
     compress_pdf,
@@ -68,7 +68,7 @@ from core import (
     rotate_pages,
     split_pdf,
 )
-from engineManager import MODULES, PLATFORM, engine_manager
+from .engineManager import MODULES, PLATFORM, engine_manager
 
 log = logging.getLogger("bridge")
 

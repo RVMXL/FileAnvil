@@ -1,15 +1,16 @@
-# FileAnvil — сборка релиза: полноценный портативный EXE для Windows (x64).
+# FileAnvil — сборка релиза: установщик для Windows (x64).
 #
 # Триггеры:
-#   * пуш тега v*          — основной сценарий релиза (v0.1.0 -> 0.1.0);
-#   * workflow_dispatch    — ручной перезапуск (параметр «Тег», по умолчанию v0.1.0).
+#   * пуш тега v*          — основной сценарий релиза (v0.2.0 -> 0.2.0);
+#   * workflow_dispatch    — ручной перезапуск (параметр «Тег»).
 #
-# Результат прикрепляется к релизу тега:
-#   FileAnvil-<версия>-windows-x64.zip  — распаковать в любую папку, запустить
-#                                         FileAnvil.exe (GUI; bin/ и models/
-#                                         приложение докачивает само);
-#   SHA256SUMS.txt                      — контрольные суммы.
-# Тело релиза не перезаписывается (оно двуязычное, создаётся при выпуске).
+# Пайплайн: гейты версии (config.py == тег, секция в CHANGELOG.md) -> PyInstaller
+# (one-dir, оконное приложение) -> FileAnvil.exe.config и лицензии рядом с exe ->
+# СМОК-ГЕЙТ: FileAnvil.exe smoke (безоконная проверка GUI-стека: pywebview +
+# pythonnet/WinForms; без этого гейта в релиз v0.1.0 попала сборка, падавшая
+# на запуске) -> Inno Setup -> FileAnvil-<версия>-win64-setup.exe +
+# SHA256SUMS.txt прикрепляются к релизу тега. Тело релиза (EN + ссылка на RU,
+# docs/RELEASE-*.md) не перезаписывается; релизы публикуются с флагом prerelease.
 name: release
 
 on:
@@ -18,15 +19,15 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Тег релиза, например v0.1.0"
+        description: "Тег релиза, например v0.2.0"
         required: true
-        default: "v0.1.0"
+        default: "v0.2.0"
 
 permissions:
   contents: write
 
 jobs:
-  build-windows-exe:
+  build-windows-installer:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -35,7 +36,7 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Версия из тега (v0.1.0 -> 0.1.0)
+      - name: Версия из тега (v0.2.0 -> 0.2.0)
         id: ver
         shell: pwsh
         run: |
@@ -46,6 +47,14 @@ jobs:
           echo "version=$v" >> $env:GITHUB_OUTPUT
           echo "VERSION=$v" >> $env:GITHUB_ENV
           echo "TAG=$t" >> $env:GITHUB_ENV
+
+      - name: Гейт — версия config.py совпадает с тегом
+        run: |
+          python -c "import os; from app import config; expected = os.environ['VERSION']; assert config.APP_VERSION == expected, 'app/config.py ' + config.APP_VERSION + ' != tag ' + expected; print('version OK:', expected)"
+
+      - name: Гейт — в CHANGELOG.md есть секция версии
+        run: |
+          python -c "import os, re; v = os.environ['VERSION']; text = open('CHANGELOG.md', encoding='utf-8').read(); assert re.search(r'^## ' + re.escape(v) + r'\b', text, re.M), 'CHANGELOG.md has no section ' + v; print('changelog OK:', v)"
 
       - name: cairo для cairosvg (MSYS2, SVG-вход в сборке)
         shell: pwsh
@@ -61,13 +70,12 @@ jobs:
         run: |
           $p = "$env:VERSION".Split('.')
           $f = "({0}, {1}, {2}, 0)" -f $p[0], $p[1], ($p | Select-Object -Last 1)
-          $pr = "({0}, {1}, {2}, 0)" -f $p[0], $p[1], ($p | Select-Object -Last 1)
           @"
           # UTF-8
           VSVersionInfo(
             ffi=FixedFileInfo(
               filevers=$f,
-              prodvers=$pr,
+              prodvers=$f,
               mask=0x3f,
               flags=0x0,
               OS=0x40004,
@@ -97,28 +105,40 @@ jobs:
         run: |
           # mingw64/bin в PATH только для этого шага: PyInstaller ищет
           # зависимости cairo-библиотек по PATH. Глобально путь подставлять
-          # нельзя — в mingw64/bin лежит свой python.exe без pip, он
-          # подменял бы setup-python в шаге «Зависимости».
+          # нельзя — в mingw64/bin лежит свой python.exe без pip.
           $env:PATH = "C:\msys64\mingw64\bin;" + $env:PATH
           pyinstaller FileAnvil.spec --noconfirm --clean
 
-      - name: Лицензии рядом с exe
-        shell: pwsh
-        run: Copy-Item LICENSE, NOTICE, README.md dist\FileAnvil\
-
-      - name: Упаковка zip
+      - name: FileAnvil.exe.config и лицензии рядом с exe
         shell: pwsh
         run: |
-          $zip = "FileAnvil-$env:VERSION-windows-x64.zip"
-          Compress-Archive -Path dist\FileAnvil\* -DestinationPath $zip -Force
-          echo "ZIP=$zip" >> $env:GITHUB_ENV
-          echo "готово: $zip ($([math]::Round((Get-Item $zip).Length / 1MB, 1)) МБ)"
+          Copy-Item installer\FileAnvil.exe.config dist\FileAnvil\
+          Copy-Item LICENSE, NOTICE, README.md dist\FileAnvil\
+
+      - name: СМОК-ГЕЙТ — GUI-стек без окна (pywebview + pythonnet)
+        shell: pwsh
+        run: |
+          & "dist\FileAnvil\FileAnvil.exe" smoke
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "--- fa_smoke.log ---"
+            Get-Content dist\FileAnvil\fa_smoke.log -ErrorAction SilentlyContinue
+            exit 1
+          }
+          Write-Host "smoke OK (exit $LASTEXITCODE)"
+
+      - name: Inno Setup
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          iscc installer\FileAnvil.iss "/DAPP_VERSION=$env:VERSION"
 
       - name: Контрольные суммы SHA-256
         shell: pwsh
         run: |
-          $h = (Get-FileHash $env:ZIP -Algorithm SHA256).Hash.ToLower()
-          "$h  $env:ZIP" | Out-File -Encoding ascii SHA256SUMS.txt
+          $setup = "FileAnvil-$env:VERSION-win64-setup.exe"
+          if (-not (Test-Path "dist-installer\$setup")) { throw "$setup не найден" }
+          $h = (Get-FileHash "dist-installer\$setup" -Algorithm SHA256).Hash.ToLower()
+          "$h  $setup" | Out-File -Encoding ascii SHA256SUMS.txt
           Get-Content SHA256SUMS.txt
 
       - name: Прикрепить артефакты к релизу
@@ -126,6 +146,6 @@ jobs:
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           files: |
-            FileAnvil-*-windows-x64.zip
+            dist-installer/FileAnvil-*-win64-setup.exe
             SHA256SUMS.txt
           fail_on_unmatched_files: true

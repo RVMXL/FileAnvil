@@ -4,11 +4,22 @@ FileAnvil.spec — сборка портативного приложения Py
 
 Особенности:
   * console=False — оконное приложение; диагностика из исходников
-    (python main.py …); запуск без аргументов открывает GUI;
+    (python main.py …), в собранном виде — `FileAnvil.exe smoke`
+    (безоконная проверка GUI-стека, гейт release.yml); запуск без
+    аргументов открывает GUI;
   * ресурсы сборки (ui/, модели rapidocr, шаблоны python-docx, загрузчик
     WebView2) PyInstaller кладёт в _internal (sys._MEIPASS) — их пути
     config.py берёт из _MEIPASS, а bin/ и models/ НЕ пакуются: движки
     докачиваются самой программой (Zero Setup) рядом с exe;
+  * рядом с exe release.yml кладёт FileAnvil.exe.config
+    (loadFromRemoteSources): без него .NET Framework на части машин
+    (Windows 11 24H2) отказывается грузить Python.Runtime.dll как
+    «удалённый источник», и clr_loader отдаёт
+    «Failed to resolve Python.Runtime.Loader.Initialize»;
+  * pythonnet/clr_loader пинятся в requirements.txt на проверенную пару
+    3.0.5 / 0.2.x; data-файлы собираются ниже с защитой от отсутствия
+    пакета (динамические библиотеки подбирают hook-clr и
+    hook-clr_loader из pyinstaller-hooks-contrib);
   * cairosvg виден статическому анализу (импорт в try/except), но на
     Windows ему нужны cairo-библиотеки из MSYS2: release.yml ставит
     mingw-w64-x86_64-cairo и задаёт CAIRO_BIN;
@@ -16,7 +27,7 @@ FileAnvil.spec — сборка портативного приложения Py
     бэкенд подключает динамически по имени — winforms/edgechromium
     перечислены явно;
   * локальная проверка сборки с консолью: FA_CONSOLE=1 pyinstaller FileAnvil.spec
-    (stdout не глушится: dist/FileAnvil/FileAnvil version|status|demo).
+    (stdout не глушится: dist/FileAnvil/FileAnvil version|status|demo|smoke).
 """
 import glob
 import os
@@ -37,8 +48,18 @@ datas += collect_data_files("rapidocr_onnxruntime")
 datas += collect_data_files("docx")
 datas += collect_data_files("webview")
 
+# pythonnet/clr_loader: Python.Runtime.deps.json и прочие data-файлы
+for _pkg in ("pythonnet", "clr_loader"):
+    try:
+        datas += collect_data_files(_pkg)
+    except Exception:
+        pass
+
 binaries = collect_dynamic_libs("onnxruntime")   # onnxruntime*.dll / *.so / *.pyd
-binaries += collect_dynamic_libs("pythonnet")    # Python.Runtime.dll, clr (Windows)
+try:
+    binaries += collect_dynamic_libs("pythonnet")    # Python.Runtime.dll (дубль hook-clr не мешает)
+except Exception:
+    pass
 
 cairo_bin = os.environ.get("CAIRO_BIN", "")
 if cairo_bin and os.path.isdir(cairo_bin):
