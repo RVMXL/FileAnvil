@@ -1,0 +1,41 @@
+FileAnvil
+Copyright 2026 RVMXL
+
+Этот проект использует сторонние компоненты, перечисленные ниже. Каждый
+компонент распространяется на условиях своей лицензии; при упаковке
+PyInstaller соответствующие уведомления сохраняются в дистрибутиве.
+
+--- Встроенное ядро (Python-зависимости, requirements.txt) ---------------
+
+* PyMuPDF (fitz) — AGPL-3.0 / коммерческая лицензия Artifex.
+  https://pymupdf.readthedocs.io
+* pypdf — BSD-3-Clause. https://github.com/py-pdf/pypdf
+* cryptography — Apache-2.0 / BSD-3. https://github.com/pyca/cryptography
+* Pillow — MIT-CMU. https://python-pillow.org
+* cairosvg — LGPL-3.0. https://github.com/Kozea/cairosvg
+* NumPy — BSD-3-Clause. https://numpy.org
+* RapidOCR onnxruntime — Apache-2.0. https://github.com/RapidAI/RapidOCR
+* ONNX Runtime — MIT. https://github.com/microsoft/onnxruntime
+* python-docx — MIT. https://github.com/python-openxml/python-docx
+* pywebview — BSD-3-Clause. https://github.com/r0x0r/pywebview
+* PyInstaller — GPL-2.0 с исключением для выходного исполняемого файла
+  (PyInstaller Bootloader Exception): собранное приложение лицензии GPL
+  не наследует. https://pyinstaller.org
+
+--- Модули, докачиваемые в один клик (engineManager.py) ------------------
+
+* FFmpeg (portable-сборки gyan.dev / BtbN) — LGPL-2.1, сборки GPL
+  (gpl-билды содержат компоненты под GPL). https://ffmpeg.org
+* Pandoc (официальные релизы jgm/pandoc) — GPL-2.0+.
+  https://github.com/jgm/pandoc
+
+--- Языковые модели OCR (./models, докачиваются программой) -------------
+
+* cyrillic_PP-OCRv3_rec.onnx — веса PaddleOCR (PaddlePaddle), Apache-2.0.
+  https://github.com/PaddlePaddle/PaddleOCR
+* cyrillic_dict.txt — словарь символов PaddleOCR, Apache-2.0.
+  https://github.com/PaddlePaddle/PaddleOCR
+
+Приложение само не содержит и не распространяет FFmpeg, Pandoc и модели:
+они скачиваются конечным пользователем из первоисточников в момент
+первого использования соответствующей функции.
