@@ -1,112 +1,176 @@
 # FileAnvil — CHANGELOG
 
-Формат: Semantic Versioning. Версия **0.1.0** зарезервирована за готовой
-программой после Спринта 3 — промежуточные спринты нумеруются 0.0.x.
+Format: Semantic Versioning. Intermediate sprints are numbered 0.0.x;
+**0.1.0** is the first "finished program" (Sprint 3, GUI).
+Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.0.1 — Спринт 1
+## 0.1.0 — Sprint 3 (current; finished program)
 
-### Архитектура
-- Структура папок проекта: `./bin` (портативные движки), `./models`
-  (ONNX-модели OCR), `./ui` (интерфейс Спринта 3), `./core` (ядро конвертации).
-- `config.py` — пути (с учётом упаковки PyInstaller), версия, константы сети.
-- `requirements.txt` — встроенное ядро + GUI/упаковка на будущие спринты.
+### Graphical interface (`ui/` + `bridge.py`)
+- Native `pywebview` window (`python main.py gui`); the interface is clean
+  HTML5/CSS3/Vanilla JS without frameworks or external requests: fully
+  offline, system fonts only.
+- Bento Grid / PDF24-style main screen: a large drag-and-drop zone and
+  15 tool tiles in 5 categories (PDF ×9, images ×3, OCR, video/audio,
+  documents).
+- Context routing: by the extensions of the dropped files the interface
+  offers only the operations that make sense ("what to do with these files").
+- Tool screen: file list (add by drag-and-drop or the system dialog, remove
+  one by one), an options form with conditional visibility (fps/width only
+  for GIF, ranges only in the "by ranges" mode), progress with percentages
+  (FFmpeg/Pandoc) or a spinner (OCR/PDF), a result list with "Open" and
+  "Show in folder" buttons.
+- The "Zero Setup" scenario fully in the interface: an operation raises
+  `NeedsModuleError` → a *"Download automatically?"* modal → download
+  progress in percent → module installed → the operation **continues
+  automatically** without re-picking the files.
+- Module manager: a status tile in the header and a modal with the list of
+  FFmpeg/Pandoc/OCR pack (ready / not installed, version, size), one-click
+  install and reinstall.
+- Light and dark themes (CSS variables, remembered), RU/EN languages
+  (switcher in the header), toast notifications, responsive layout.
 
-### Менеджер модулей (`engineManager.py`)
-- Проверка наличия FFmpeg/Pandoc в `./bin` и кириллической OCR-модели в `./models`.
-- Асинхронная докачка в один клик: фоновый поток, прогресс в процентах
-  (колбэк `progress_cb(task)`) для будущего модального окна интерфейса.
-- Портативные сборки: FFmpeg (gyan.dev + зеркало BtbN — Windows; BtbN — Linux),
-  Pandoc (официальный релиз, тег определяется редиректом, резерв 3.14),
-  кириллическая модель `cyrillic_PP-OCRv3_rec.onnx` + словарь `cyrillic_dict.txt`
-  (HuggingFace, зеркало словаря — репозиторий PaddleOCR).
-- Безопасная распаковка архивов (проверка путей), chmod для POSIX,
-  дедупликация параллельных загрузок, определение версий движков.
+### Python ↔ JS bridge (`bridge.py`, new module)
+- `Api` is passed to pywebview as js_api: `get_state`, `pick_files`,
+  `pick_save`, `open_path`, `file_info`, `save_settings`, `install_module`,
+  `run_tool`, `cancel_run`.
+- Every operation is a separate background thread with a `run_id`; progress
+  is delivered to JS by events via `window.__faDispatch`
+  (tool:progress/done/error, module:needed/progress/done/error); cancelable
+  operations are FFmpeg/Pandoc via `cancel_event`.
+- A dispatcher of 15 operations calls only the public core (`core`,
+  `cliRunner`); result names never overwrite the sources (auto-suffixes
+  `_1`, `_2…`); output names like `merged.pdf`, `<name>_compressed.pdf`,
+  `<name>_ocr.txt`.
+- GUI settings (theme, language) are stored in a portable `settings.json`
+  next to the program.
+- Demo mode: when `ui/index.html` is opened in a regular browser (without
+  the Python backend) the interface switches to a preview with simulated
+  operations — handy for checking the layout and getting to know the app.
 
-### Встроенное ядро (`core/coreConverter.py`)
-- PDF (pymupdf + pypdf): слияние, разделение (листы/диапазоны), удаление и
-  поворот страниц, сжатие в 3 уровнях, PDF ↔ изображения, защита паролем
-  (AES-256) и снятие пароля.
-- Изображения (Pillow + cairosvg): PNG/JPG/WEBP/BMP/ICO/TIFF/SVG, ресайз,
-  сжатие.
-- OCR (`rapidocr_onnxruntime`): `extract_text_from_image_or_pdf()` — русский
-  и английский (`ru+en`), вывод в `.txt`, `.docx` и searchable PDF
-  (невидимый текстовый слой с системным TTF-шрифтом кириллицы); при
-  отсутствии языкового пакета — `NeedsModuleError` с текстом для
-  модального окна установки.
+### Entry point (`main.py`)
+- New `gui` command — launches the window (pywebview is imported lazily;
+  without the library the CLI commands keep working).
+- All Sprint 1–2 commands (`status`, `ensure`, `demo`, `ocr`,
+  `convert-media`, `convert-doc`) are preserved unchanged.
 
-### Инфраструктура
-- `main.py` — CLI: `status`, `ensure`, `ocr`, `demo` (смоук-тесты ядра).
+### Verified before release (live runs)
+- `python main.py demo` — PASS=16, FAIL=0 (core regression).
+- `bridge.Api` smoke test without a window (`evaluate_js` replaced with an
+  event collector): all 15 dispatcher operations executed on real files
+  (PDF ×5, images ×4, OCR ru+en → txt/searchable_pdf, FFmpeg mp4→mp3/gif,
+  Pandoc md→docx) — PASS=33, FAIL=0; `NeedsModuleError` turns into the
+  `module:needed` event with the ready-made modal text; settings,
+  `_unique_path` and `cancel_run` covered.
+- Live re-download through `engineManager.ensure`: ffmpeg N-129410 (BtbN,
+  64.8 MB) and pandoc 3.14 (36.6 MB) — mirrors alive, unpacking and version
+  detection work.
+- Layout and interface logic in a headless browser (demo mode): main screen,
+  tool screen + adding files, the module modal → install → automatic
+  resume → results, dark theme + EN locale, 375 px mobile layout (no
+  horizontal scroll) — no console errors.
 
-### Проверено перед выпуском (живыми запусками)
-- Все URL зеркал проверены (HTTP 200): gyan.dev, BtbN (win/linux), Pandoc 3.14
-  (win/linux/macOS), HuggingFace (model.onnx 8.98 МБ + dict.txt),
-  raw.githubusercontent (cyrillic_dict.txt).
-- `python main.py ensure`: реально установлены ocr_cyrillic (9 МБ), pandoc 3.14
-  (36,6 МБ tar.gz, версия определена) и ffmpeg (64,8 МБ tar.xz, ffmpeg+ffprobe,
-  версия определена) — скачивание, распаковка и chmod работают.
-- `python main.py demo`: PASS=16, FAIL=0 — все операции PDF/изображений и OCR
-  (русские фразы распознаны без ошибок, searchable PDF содержит текстовый слой).
-- Сценарий модального окна: при отсутствии языкового пакета `ocr` возвращает
-  `NeedsModuleError` с текстом «Для распознавания русского текста нужно
-  загрузить языковой пакет OCR (≈9 МБ). Скачать автоматически?»; в CLI
-  предлагается докачка одним подтверждением с продолжением обработки.
+## 0.0.2 — Sprint 2
 
-## 0.0.2 — Спринт 2 (текущая)
+### CLI wrapper (`cliRunner.py`)
+- A single progress contract with module downloads: `CliTask`
+  (state/percent/message/speed/seconds) + a `progress_cb(task)` callback;
+  cancellation via `cancel_event` — the process gets terminate(), the task
+  is marked `canceled`, a `CliError` with the exit code and the stderr tail
+  is raised.
+- FFmpeg: runs with `-progress pipe:1 -nostats`; parses `out_time_us`/
+  `out_time_ms`/`out_time` and `speed`; percent = out_time / source duration
+  (ffprobe JSON); the final `progress=end` gives 100% even for super-fast
+  tasks (ffmpeg periodic stats come once per 0.5 s); stderr is drained in a
+  separate thread (no two-PIPE deadlock); the exit code is guaranteed by
+  `proc.wait()`.
+- Pandoc: the CLI has no progress protocol — the task runs without
+  percentages (spinner in the interface), with stages, a timer and warning
+  collection from stderr.
+- `probe_media()`: ffprobe -show_format/-show_streams — duration, codecs,
+  dimensions (for percentages and the interface context routing).
 
-### Обертка над CLI (`cliRunner.py`)
-- Единый контракт прогресса с докачкой модулей: `CliTask` (state/percent/
-  message/speed/seconds) + колбэк `progress_cb(task)`; отмена через
-  `cancel_event` — процесс получает terminate(), задача помечается
-  `canceled`, выбрасывается `CliError` с кодом выхода и хвостом stderr.
-- FFmpeg: запуск с `-progress pipe:1 -nostats`; парсинг `out_time_us`/
-  `out_time_ms`/`out_time` и `speed`; проценты = out_time / длительность
-  источника (ffprobe JSON); финальный `progress=end` даёт 100% даже у
-  сверхбыстых задач (периодические статы ffmpeg — раз в 0.5 с); stderr
-  сливается отдельным потоком (без deadlock двух PIPE); код выхода
-  гарантирован `proc.wait()`.
-- Pandoc: протокола прогресса у CLI нет — задача идёт без процентов
-  (спиннер в интерфейсе), со стадиями, таймером и сбором предупреждений
-  из stderr.
-- `probe_media()`: ffprobe -show_format/-show_streams — длительность,
-  кодеки, размеры (для процентов и контекстной маршрутизации интерфейса).
+### Video/audio conversion (`convert_media`)
+- mp4/mkv (libx264, CRF), webm (VP9 + Opus), gif (palettegen/paletteuse +
+  fps/width), mp3 (libmp3lame), m4a (AAC), wav, ogg, flac; audio extraction
+  from video (-vn).
+- quality 1..10 (10 = best) maps to CRF/-q:a/-b:a of each codec; --fps/
+  --width are for GIF and resizing.
 
-### Конвертация видео/аудио (`convert_media`)
-- mp4/mkv (libx264, CRF), webm (VP9 + Opus), gif (палитра palettegen/
-  paletteuse + fps/width), mp3 (libmp3lame), m4a (AAC), wav, ogg, flac;
-  извлечение аудио из видео (-vn).
-- quality 1..10 (10 = лучшее) отображается в CRF/-q:a/-b:a каждого кодека;
-  --fps/--width — для GIF и ресайза.
-
-### Конвертация документов (`convert_document`)
-- Вход: md, docx, html/htm, epub, txt, odt, csv/tsv/json; выход: docx,
-  html, md, epub, txt, rtf, odt (RTF — только на выход: читателя RTF в
-  Pandoc нет); html — со --standalone (полная страница).
+### Document conversion (`convert_document`)
+- Input: md, docx, html/htm, epub, txt, odt, csv/tsv/json; output: docx,
+  html, md, epub, txt, rtf, odt (RTF — output only: Pandoc has no RTF
+  reader); html with --standalone (a full page).
 
 ### CLI (main.py)
-- `convert-media <файл> --to …` и `convert-doc <файл> --to …` с прогрессом
-  в консоли; при отсутствии движка — тот же сценарий, что и у OCR:
-  предложение докачать одним подтверждением и продолжение обработки.
+- `convert-media <file> --to …` and `convert-doc <file> --to …` with console
+  progress; when an engine is missing — the same scenario as OCR: offer a
+  one-confirmation download and continue processing.
 
-### Проверено перед выпуском (живыми запусками)
-- Реальная докачка: ffmpeg N-129410 (BtbN, 64.8 МБ за 2.1 с) и pandoc 3.14
-  (36.6 МБ) установлены через `python main.py ensure`, версии определены.
-- mp4 (testsrc + синус, 4 с) -> mp3 / gif (палитра) / webm (VP9) — код 0,
-  прогресс с процентами в консоли (у webm промежуточные ~70%, у быстрых
-  задач — финальные 100% через progress=end), результаты не пусты.
-- notes.md -> docx -> html: полная страница (--standalone) с русским
-  текстом и разметкой.
-- Отмена: webm-кодирование 30-секундного видео прервано на 0.7 с —
-  terminate процесса, `CliError` «Операция отменена пользователем»,
-  задача в состоянии canceled, готовый файл не оставлен.
-- Чистая комната (без ./bin): convert-media возвращает NeedsModuleError с
-  текстом модального окна «Для конвертации видео и аудио нужно загрузить
-  portable-сборку FFmpeg (≈90 МБ). Скачать автоматически?» и подсказкой
-  `python main.py ensure ffmpeg`.
-- Регрессия Спринта 1: `python main.py demo` — PASS=16, FAIL=0.
+### Verified before release (live runs)
+- Real downloads: ffmpeg N-129410 (BtbN, 64.8 MB in 2.1 s) and pandoc 3.14
+  (36.6 MB) installed via `python main.py ensure`, versions detected.
+- mp4 (testsrc + sine, 4 s) -> mp3 / gif (palette) / webm (VP9) — exit code
+  0, console progress with percentages (webm had intermediate ~70%, fast
+  tasks got the final 100% via progress=end), results are not empty.
+- notes.md -> docx -> html: a full page (--standalone) with Russian text and
+  markup.
+- Cancellation: webm encoding of a 30-second video interrupted at 0.7 s —
+  process terminate, `CliError` "Operation canceled by the user", task in
+  the canceled state, no ready file left behind.
+- Clean room (no ./bin): convert-media returns NeedsModuleError with the
+  modal text "To convert video and audio, the portable FFmpeg build
+  (≈90 MB) must be downloaded. Download it now?" and the
+  `python main.py ensure ffmpeg` hint.
+- Sprint 1 regression: `python main.py demo` — PASS=16, FAIL=0.
 
-## 0.1.0 — Спринт 3 (план; готовая программа)
-- Интерфейс HTML/CSS/JS: главная зона Drag-and-Drop, плитки инструментов
-  («Объединить PDF», «Сжать PDF», «OCR: Скан в текст/Word», «PDF в JPG»,
-  «Конвертер видео/аудио»), контекстная маршрутизация по расширению файла,
-  модальные окна установки модулей, светлая/тёмная тема, язык RU/EN.
-- Упаковка PyInstaller в один исполняемый файл.
+## 0.0.1 — Sprint 1
+
+### Architecture
+- Project folder structure: `./bin` (portable engines), `./models` (ONNX
+  OCR models), `./ui` (the Sprint 3 interface), `./core` (conversion core).
+- `config.py` — paths (PyInstaller-aware), version, network constants.
+- `requirements.txt` — the built-in core + GUI/packaging for future sprints.
+
+### Module manager (`engineManager.py`)
+- Checks for FFmpeg/Pandoc in `./bin` and the Cyrillic OCR model in
+  `./models`.
+- One-click async download: a background thread, percent progress (the
+  `progress_cb(task)` callback) for the future interface modal.
+- Portable builds: FFmpeg (gyan.dev + BtbN mirror — Windows; BtbN — Linux),
+  Pandoc (official release, the tag is resolved via redirect, 3.14
+  fallback), the Cyrillic model `cyrillic_PP-OCRv3_rec.onnx` + the
+  `cyrillic_dict.txt` dictionary (HuggingFace, dictionary mirror — the
+  PaddleOCR repository).
+- Safe archive unpacking (path checks), chmod for POSIX, deduplication of
+  parallel downloads, engine version detection.
+
+### Built-in core (`core/coreConverter.py`)
+- PDF (pymupdf + pypdf): merge, split (pages/ranges), delete and rotate
+  pages, compression in 3 levels, PDF ↔ images, password protection
+  (AES-256) and password removal.
+- Images (Pillow + cairosvg): PNG/JPG/WEBP/BMP/ICO/TIFF/SVG, resize,
+  compression.
+- OCR (`rapidocr_onnxruntime`): `extract_text_from_image_or_pdf()` —
+  Russian and English (`ru+en`), output to `.txt`, `.docx` and a searchable
+  PDF (an invisible text layer with a system Cyrillic TTF font); when the
+  language pack is missing — `NeedsModuleError` with the text for the
+  install modal.
+
+### Infrastructure
+- `main.py` — CLI: `status`, `ensure`, `ocr`, `demo` (core smoke tests).
+
+### Verified before release (live runs)
+- All mirror URLs checked (HTTP 200): gyan.dev, BtbN (win/linux), Pandoc
+  3.14 (win/linux/macOS), HuggingFace (model.onnx 8.98 MB + dict.txt),
+  raw.githubusercontent (cyrillic_dict.txt).
+- `python main.py ensure`: actually installed ocr_cyrillic (9 MB), pandoc
+  3.14 (36.6 MB tar.gz, version detected) and ffmpeg (64.8 MB tar.xz,
+  ffmpeg+ffprobe, version detected) — download, unpacking and chmod work.
+- `python main.py demo`: PASS=16, FAIL=0 — all PDF/image operations and OCR
+  (Russian phrases recognized without errors, the searchable PDF contains
+  a text layer).
+- Modal scenario: without the language pack `ocr` returns `NeedsModuleError`
+  with the text "To recognize Russian text, the OCR language pack (≈9 MB)
+  must be downloaded. Download it now?"; the CLI offers a one-confirmation
+  download and continues processing.
