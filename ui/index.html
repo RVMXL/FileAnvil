@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FileAnvil</title>
+<link rel="stylesheet" href="styles.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23e8590c' d='M3 7h12l3 3H9L3 7zm2 5h16l-2 4h-5l1 5h-4l1-5H7l-2-4z'/%3E%3C/svg%3E">
+</head>
+<body>
+
+<header id="topbar">
+  <div class="brand">
+    <span class="logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24"><path fill="currentColor" d="M2.5 6.5h19L18 11h-4.6c.3 2.9 1.9 4.4 4.2 4.7l1.1.1v3.2H5.3v-3.2l1.1-.1c2.3-.3 3.9-1.8 4.2-4.7H6.9L2.5 6.5z"/></svg>
+    </span>
+    <span class="name">FileAnvil</span>
+    <span id="version-chip" class="chip"></span>
+  </div>
+
+  <button id="modules-btn" class="pill" type="button">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M12 2a4 4 0 0 1 4 4c0 1.1-.45 2.1-1.17 2.83A4 4 0 0 1 18 12a4 4 0 0 1-1.17 2.83A4 4 0 1 1 12 22a4 4 0 0 1-4.83-1.17A4 4 0 0 1 6 12a4 4 0 0 1 1.17-2.83A4 4 0 0 1 8 6a4 4 0 0 1 4-4z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    <span id="modules-pill-text" data-i18n="modulesPill">Модули</span>
+    <span id="modules-pill-dot" class="dot warn"></span>
+  </button>
+
+  <div class="spacer"></div>
+
+  <div class="lang-switch" role="group" aria-label="Language">
+    <button type="button" data-locale="ru">RU</button>
+    <button type="button" data-locale="en">EN</button>
+  </div>
+
+  <button id="theme-btn" class="icon-btn" type="button" title="Theme">
+    <svg id="icon-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path stroke="currentColor" stroke-width="1.7" stroke-linecap="round" fill="none" d="M12 2.6v2.2M12 19.2v2.2M2.6 12h2.2M19.2 12h2.2M5 5l1.6 1.6M17.4 17.4 19 19M19 5l-1.6 1.6M6.6 17.4 5 19"/></svg>
+    <svg id="icon-moon" viewBox="0 0 24 24" hidden><path d="M20.2 14.5A8.5 8.5 0 0 1 9.5 3.8a8.5 8.5 0 1 0 10.7 10.7z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+  </button>
+</header>
+
+<main>
+  <!-- ======================= Главный экран ======================= -->
+  <section id="view-home">
+    <div id="hero" class="hero">
+      <div class="hero-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><path fill="currentColor" d="M2.5 6.5h19L18 11h-4.6c.3 2.9 1.9 4.4 4.2 4.7l1.1.1v3.2H5.3v-3.2l1.1-.1c2.3-.3 3.9-1.8 4.2-4.7H6.9L2.5 6.5z"/></svg>
+      </div>
+      <h1 data-i18n="heroTitle">Перетащите файлы сюда</h1>
+      <p data-i18n="heroSub">Мы предложим подходящие инструменты: PDF, изображения, OCR, видео и документы. Всё работает локально, без загрузки в интернет.</p>
+      <button id="hero-browse" class="btn primary" type="button" data-i18n="browse">Выбрать файлы</button>
+      <div id="hero-suggest" class="suggest" hidden>
+        <span class="suggest-title" data-i18n="suggestTitle">Что сделать с файлами:</span>
+        <div id="hero-suggest-chips" class="chips"></div>
+      </div>
+    </div>
+
+    <div id="categories"></div><!-- секции-плитки рендерит app.js -->
+  </section>
+
+  <!-- ======================= Экран инструмента ======================= -->
+  <section id="view-tool" hidden>
+    <button id="back-btn" class="btn ghost" type="button">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M14.5 5.5 8 12l6.5 6.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      <span data-i18n="back">На главную</span>
+    </button>
+
+    <div class="tool-head">
+      <span id="tool-icon" class="tool-icon" aria-hidden="true"></span>
+      <div>
+        <h2 id="tool-title"></h2>
+        <p id="tool-desc"></p>
+      </div>
+    </div>
+
+    <div class="files-card">
+      <div id="dropzone" class="dropzone" tabindex="0">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 16V4m0 0 4 4m-4-4L8 8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><path d="M4 15v3a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+        <span id="dropzone-text" data-i18n="dropzone">Перетащите файлы сюда</span>
+        <span id="dropzone-hint" class="hint"></span>
+      </div>
+      <ul id="file-list" class="file-list"></ul>
+      <div class="files-actions">
+        <button id="pick-btn" class="btn ghost" type="button" data-i18n="pickFiles">Выбрать файлы…</button>
+        <button id="clear-btn" class="btn ghost" type="button" data-i18n="clearFiles">Очистить</button>
+      </div>
+    </div>
+
+    <div id="tool-options" class="options"></div>
+
+    <div class="run-row">
+      <button id="run-btn" class="btn primary lg" type="button" data-i18n="run">Выполнить</button>
+      <button id="cancel-btn" class="btn danger" type="button" hidden data-i18n="cancel">Отмена</button>
+    </div>
+
+    <div id="progress-card" class="progress-card" hidden>
+      <div class="bar"><div id="bar-fill" class="bar-fill"></div></div>
+      <div class="progress-meta">
+        <span id="progress-msg"></span>
+        <span id="progress-pct"></span>
+      </div>
+    </div>
+
+    <div id="results-card" class="results-card" hidden>
+      <h3 data-i18n="results">Готово — файлы результата</h3>
+      <ul id="result-list" class="file-list results"></ul>
+    </div>
+  </section>
+</main>
+
+<!-- ======================= Модальные окна ======================= -->
+<div id="modal-overlay" hidden>
+  <div id="modal-module" class="modal" hidden role="dialog" aria-modal="true">
+    <h3 id="module-modal-title" data-i18n="moduleModalTitle">Нужен модуль</h3>
+    <p id="module-modal-message"></p>
+    <div id="module-modal-progress" hidden>
+      <div class="bar"><div id="module-bar-fill" class="bar-fill"></div></div>
+      <div class="progress-meta">
+        <span id="module-progress-msg"></span>
+        <span id="module-progress-pct"></span>
+      </div>
+    </div>
+    <div class="modal-actions" id="module-modal-actions">
+      <button id="module-install-btn" class="btn primary" type="button" data-i18n="installNow">Скачать автоматически</button>
+      <button id="module-cancel-btn" class="btn ghost" type="button" data-i18n="later">Отмена</button>
+    </div>
+    <div class="modal-actions" id="module-error-actions" hidden>
+      <button id="module-retry-btn" class="btn primary" type="button" data-i18n="retry">Повторить</button>
+      <button id="module-close-btn" class="btn ghost" type="button" data-i18n="close">Закрыть</button>
+    </div>
+  </div>
+
+  <div id="modal-modules" class="modal wide" hidden role="dialog" aria-modal="true">
+    <h3 data-i18n="modulesManager">Менеджер модулей</h3>
+    <p class="hint" data-i18n="modulesManagerHint">Модули скачиваются в папку программы и работают офлайн. Повторная установка обновляет версию.</p>
+    <ul id="modules-list" class="modules-list"></ul>
+    <div class="modal-actions">
+      <button id="modules-close-btn" class="btn primary" type="button" data-i18n="close">Закрыть</button>
+    </div>
+  </div>
+</div>
+
+<div id="toasts" class="toasts" aria-live="polite"></div>
+<div id="mock-badge" class="mock-badge" hidden data-i18n="mockBadge">Демо-режим: без Python-бэкенда</div>
+
+<script src="app.js"></script>
+</body>
+</html>

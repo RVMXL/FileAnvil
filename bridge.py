@@ -1,0 +1,606 @@
+# -*- coding: utf-8 -*-
+"""
+bridge — мост Python ↔ JavaScript для GUI (Спринт 3).
+
+Класс Api передаётся в pywebview как js_api: методы вызываются из JS
+(`window.pywebview.api.<метод>(...)`) и возвращают JSON-совместимые
+значения (промисы). Долгие операции (конвертации, докачка модулей)
+не блокируют интерфейс: они выполняются в фоновых потоках, а прогресс
+доставляется в JS событиями через window.__faDispatch(event):
+
+    tool:progress   {run_id, percent|null, message, state}
+    tool:done       {run_id, outputs[{path, name, size_mb}], stats, seconds}
+    tool:error      {run_id, message}
+    module:needed   {run_id, module, message, approx_size_mb,
+                     platform_supported}   — показать модальное окно
+    module:progress {module, percent|null, message, state}
+    module:done     {module, status}
+    module:error    {module, message}
+
+Сценарий «Zero Setup»: операция подняла NeedsModuleError → интерфейсу
+уходит module:needed → пользователь соглашается → JS вызывает
+install_module() → по module:done интерфейс автоматически повторяет
+прерванную операцию (параметры сохраняются на стороне JS).
+
+Прогресс докачки модулей читается опросом DownloadTask (0.12 с) —
+так колбэк получает даже установку, запущенную до подключения
+наблюдателя, и двойных событий не бывает.
+
+Класс намеренно не импортирует pywebview — CLI-тесты могут гонять
+Api без графической библиотеки (окно подключается через set_window()).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Sequence
+
+import config
+from cliRunner import (
+    CliError,
+    CliTask,
+    DOC_INPUT_EXTS,
+    DOC_OUTPUT,
+    MEDIA_TARGETS,
+    convert_document,
+    convert_media,
+)
+from core import (
+    NeedsModuleError,
+    compress_image,
+    compress_pdf,
+    convert_image,
+    decrypt_pdf,
+    delete_pages,
+    extract_text_from_image_or_pdf,
+    images_to_pdf,
+    merge_pdfs,
+    pdf_to_images,
+    protect_pdf,
+    resize_image,
+    rotate_pages,
+    split_pdf,
+)
+from engineManager import MODULES, PLATFORM, engine_manager
+
+log = logging.getLogger("bridge")
+
+# ------------------------------------------------------ группы расширений ---
+# Совпадают с возможностями ядра: PDF, изображения (core.READ_EXTENSIONS),
+# медиа (FFmpeg) и документы (Pandoc, DOC_INPUT_EXTS).
+
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".ico",
+              ".tif", ".tiff", ".gif", ".svg"}
+PDF_EXTS = {".pdf"}
+MEDIA_EXTS = {".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv",
+              ".ts", ".m4v", ".mp3", ".m4a", ".wav", ".ogg", ".flac",
+              ".aac", ".opus", ".wma"}
+DOC_EXTS = set(DOC_INPUT_EXTS)
+
+ACCEPT_GROUPS: Dict[str, List[str]] = {
+    "pdf": sorted(PDF_EXTS),
+    "images": sorted(IMAGE_EXTS),
+    "media": sorted(MEDIA_EXTS),
+    "docs": sorted(DOC_EXTS),
+    "ocr": sorted(PDF_EXTS | IMAGE_EXTS),
+    "any": sorted(PDF_EXTS | IMAGE_EXTS | MEDIA_EXTS | DOC_EXTS),
+}
+
+# Фильтры для системного диалога выбора файлов (pywebview).
+DIALOG_FILTERS: Dict[str, List[str]] = {
+    "pdf": ["PDF files (*.pdf)"],
+    "images": ["Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico;*.tif;*.tiff;*.gif;*.svg)",
+               "All files (*.*)"],
+    "media": ["Media (*.mp4;*.mkv;*.webm;*.avi;*.mov;*.flv;*.wmv;*.ts;*.m4v;"
+              "*.mp3;*.m4a;*.wav;*.ogg;*.flac;*.aac;*.opus;*.wma)",
+              "All files (*.*)"],
+    "docs": ["Documents (*.md;*.markdown;*.docx;*.html;*.htm;*.epub;*.txt;"
+             "*.odt;*.csv;*.tsv;*.json)", "All files (*.*)"],
+    "ocr": ["PDF and images (*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico;"
+            "*.tif;*.tiff;*.gif;*.svg)", "All files (*.*)"],
+    "any": ["All files (*.*)"],
+}
+
+MODULE_INSTALL_POLL_SEC = 0.12   # период опроса DownloadTask для событий GUI
+
+
+def _unique_path(path: Path) -> Path:
+    """Возвращает свободный путь: file.pdf -> file_1.pdf, file_2.pdf..."""
+    if not path.exists():
+        return path
+    stem, suffix = path.stem, path.suffix
+    for i in range(1, 1000):
+        candidate = path.with_name(f"{stem}_{i}{suffix}")
+        if not candidate.exists():
+            return candidate
+    return path.with_name(f"{stem}_{uuid.uuid4().hex[:6]}{suffix}")
+
+
+def _unique_dir(path: Path) -> Path:
+    if not path.exists():
+        return path
+    for i in range(1, 1000):
+        candidate = path.with_name(f"{path.name}_{i}")
+        if not candidate.exists():
+            return candidate
+    return path.with_name(f"{path.name}_{uuid.uuid4().hex[:6]}")
+
+
+class Api:
+    """JS API и диспетчер операций. Один экземпляр на всё приложение."""
+
+    def __init__(self) -> None:
+        self._window = None
+        self._runs: Dict[str, dict] = {}
+        self._settings = self._load_settings()
+
+    # ------------------------------------------------------- окно и события -
+
+    def set_window(self, window) -> None:
+        """pywebview вызывает после create_window; без окна события не шлются."""
+        self._window = window
+
+    def _emit(self, event: Dict[str, object]) -> None:
+        if self._window is None:
+            return
+        try:
+            self._window.evaluate_js(
+                "window.__faDispatch(" + json.dumps(event, ensure_ascii=False) + ");")
+        except Exception:
+            log.exception("evaluate_js не сработал (окно закрыто?)")
+
+    # ---------------------------------------------------------- настройки ---
+
+    @staticmethod
+    def _load_settings() -> Dict[str, str]:
+        data: Dict[str, str] = {}
+        try:
+            if config.SETTINGS_PATH.is_file():
+                raw = json.loads(config.SETTINGS_PATH.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    data = {str(k): str(v) for k, v in raw.items()}
+        except Exception:
+            log.warning("settings.json повреждён — использую значения по умолчанию")
+        return {
+            "theme": data.get("theme") if data.get("theme") in {"light", "dark"} else "light",
+            "locale": data.get("locale") if data.get("locale") in {"ru", "en"} else "ru",
+        }
+
+    def save_settings(self, theme: str = None, locale: str = None) -> Dict[str, object]:
+        if theme in {"light", "dark"}:
+            self._settings["theme"] = theme
+        if locale in {"ru", "en"}:
+            self._settings["locale"] = locale
+        try:
+            config.SETTINGS_PATH.write_text(
+                json.dumps(self._settings, ensure_ascii=False, indent=2),
+                encoding="utf-8")
+        except Exception:
+            log.exception("Не удалось сохранить settings.json")
+        return dict(self._settings)
+
+    # ------------------------------------------------------------ состояние -
+
+    def get_state(self) -> Dict[str, object]:
+        """Первый вызов интерфейса: версия, платформа, модули, настройки."""
+        return {
+            "app": {"name": config.APP_NAME, "version": config.APP_VERSION,
+                    "sprint": config.APP_SPRINT},
+            "platform": PLATFORM,
+            "modules": engine_manager.status(),
+            "settings": dict(self._settings),
+            "accept": ACCEPT_GROUPS,
+        }
+
+    # --------------------------------------------------- системные диалоги --
+
+    def pick_files(self, group: str = "any", multiple: bool = True) -> List[str]:
+        """Диалог выбора файлов; возвращает пути ([] — отмена)."""
+        if self._window is None:
+            return []
+        import webview  # лениво: класс должен работать и без pywebview
+        file_types = DIALOG_FILTERS.get(group, DIALOG_FILTERS["any"])
+        result = self._window.create_file_dialog(
+            webview.OPEN_DIALOG, allow_multiple=bool(multiple),
+            file_types=file_types) or []
+        return [str(p) for p in result]
+
+    def pick_save(self, default_name: str = "") -> Optional[str]:
+        """Диалог «Сохранить как»; None — отмена."""
+        if self._window is None:
+            return None
+        import webview
+        result = self._window.create_file_dialog(
+            webview.SAVE_DIALOG, save_filename=default_name or "")
+        return str(result) if result else None
+
+    def open_path(self, path: str, reveal: bool = False) -> bool:
+        """Открывает файл средством ОС; reveal=True — показать в проводнике."""
+        target = Path(path)
+        if not target.exists():
+            return False
+        try:
+            if PLATFORM == "windows":
+                if reveal:
+                    subprocess.Popen(["explorer", "/select,", str(target)])
+                else:
+                    os.startfile(str(target))                 # noqa: S606
+            elif PLATFORM == "macos":
+                cmd = ["open", "-R" if reveal else str(target)] if reveal else ["open", str(target)]
+                subprocess.Popen(cmd)
+            else:
+                subprocess.Popen(["xdg-open", str(target.parent if reveal else target)])
+            return True
+        except Exception:
+            log.exception("Не удалось открыть %s", target)
+            return False
+
+    def file_info(self, path: str) -> Dict[str, object]:
+        """Размер/существование файла — для списка выбранных файлов в GUI."""
+        target = Path(path)
+        if not target.is_file():
+            return {"path": str(path), "name": target.name,
+                    "size_mb": None, "exists": False}
+        return {"path": str(target), "name": target.name,
+                "size_mb": round(target.stat().st_size / 1e6, 2), "exists": True}
+
+    # ------------------------------------------------- установка модулей ----
+
+    def install_module(self, module: str, force: bool = False) -> Dict[str, object]:
+        """Запускает докачку модуля в фоне; прогресс — событиями module:*."""
+        if module not in MODULES:
+            return {"started": False, "error": f"Неизвестный модуль: {module}"}
+        threading.Thread(target=self._install_worker, args=(module, bool(force)),
+                         name=f"install-{module}", daemon=True).start()
+        return {"started": True}
+
+    def _install_worker(self, module: str, force: bool) -> None:
+        try:
+            task = engine_manager.ensure(module, force=force)
+            last: Optional[tuple] = None
+            while not task.done:
+                snapshot = (task.state, task.percent, task.message)
+                if snapshot != last:
+                    last = snapshot
+                    self._emit({"type": "module:progress", "module": module,
+                                "percent": task.percent, "message": task.message,
+                                "state": task.state})
+                time.sleep(MODULE_INSTALL_POLL_SEC)
+            if task.ok:
+                self._emit({"type": "module:done", "module": module,
+                            "status": engine_manager.status()[module]})
+            else:
+                self._emit({"type": "module:error", "module": module,
+                            "message": task.error or task.message})
+        except Exception as exc:
+            log.exception("Установка модуля %s не удалась", module)
+            self._emit({"type": "module:error", "module": module, "message": str(exc)})
+
+    # --------------------------------------------------------- операции -----
+
+    def run_tool(self, tool_id: str, params: Optional[dict] = None) -> Dict[str, object]:
+        """Запускает операцию в фоновом потоке; сразу возвращает run_id."""
+        run_id = uuid.uuid4().hex[:12]
+        self._runs[run_id] = {"tool": tool_id, "cancel_event": threading.Event()}
+        threading.Thread(target=self._run_worker, args=(run_id, tool_id, dict(params or {})),
+                         name=f"run-{run_id}", daemon=True).start()
+        return {"run_id": run_id}
+
+    def cancel_run(self, run_id: str) -> Dict[str, object]:
+        """Отмена: поддерживается FFmpeg/Pandoc (cancel_event) и ядром — нет."""
+        run = self._runs.get(run_id)
+        if not run:
+            return {"canceled": False, "error": "Операция не найдена"}
+        cancelable = run["tool"] in {"media-convert", "doc-convert"}
+        if cancelable:
+            run["cancel_event"].set()
+        return {"canceled": cancelable}
+
+    def _progress_cb(self, run_id: str) -> Callable[[CliTask], None]:
+        def cb(task: CliTask) -> None:
+            message = task.message + (f" ({task.speed})" if task.speed else "")
+            self._emit({"type": "tool:progress", "run_id": run_id,
+                        "percent": task.percent, "message": message,
+                        "state": task.state})
+        return cb
+
+    def _run_worker(self, run_id: str, tool_id: str, params: dict) -> None:
+        started = time.monotonic()
+        try:
+            result = self._dispatch(tool_id, params, run_id)
+        except NeedsModuleError as exc:
+            info = engine_manager.describe_missing(exc.module_key)
+            self._emit({"type": "module:needed", "run_id": run_id,
+                        "module": exc.module_key, "message": exc.message,
+                        "approx_size_mb": info["approx_size_mb"],
+                        "platform_supported": info["platform_supported"]})
+            return
+        except CliError as exc:
+            self._emit({"type": "tool:error", "run_id": run_id,
+                        "message": exc.message})
+            return
+        except Exception as exc:
+            log.exception("Операция %s упала", tool_id)
+            self._emit({"type": "tool:error", "run_id": run_id, "message": str(exc)})
+            return
+        self._emit({"type": "tool:done", "run_id": run_id,
+                    "outputs": result["outputs"], "stats": result.get("stats"),
+                    "seconds": round(time.monotonic() - started, 1)})
+        self._runs.pop(run_id, None)
+
+    @staticmethod
+    def _out_row(path: Path) -> Dict[str, object]:
+        return {"path": str(path), "name": path.name,
+                "size_mb": round(path.stat().st_size / 1e6, 2)}
+
+    # ------------------------------------------------------- валидация ------
+
+    @staticmethod
+    def _require_files(params: dict, key: str, min_count: int = 1,
+                       exts: Optional[set] = None) -> List[Path]:
+        raw = params.get(key) or []
+        if isinstance(raw, str):
+            raw = [raw]
+        paths = [Path(p) for p in raw if str(p).strip()]
+        if len(paths) < min_count:
+            raise ValueError(f"Нужно выбрать минимум {min_count} файл(ов)")
+        for p in paths:
+            if not p.is_file():
+                raise FileNotFoundError(f"Файл не найден: {p}")
+            if exts and p.suffix.lower() not in exts:
+                raise ValueError(f"«{p.name}» — неподходящий тип файла")
+        return paths
+
+    @staticmethod
+    def _int(params: dict, key: str, default=None, lo=None, hi=None,
+             zero_as_none: bool = False):
+        """
+        Целое из строки/числа JS. Пусто или не число -> default.
+        zero_as_none=True: «0» означает «опция выключена» (max_side).
+        """
+        value = params.get(key)
+        if value in (None, ""):
+            return default
+        try:
+            value = int(float(value))
+        except (TypeError, ValueError):
+            return default
+        if zero_as_none and value == 0:
+            return None
+        if lo is not None:
+            value = max(lo, value)
+        if hi is not None:
+            value = min(hi, value)
+        return value
+
+    # ---------------------------------------------------- реализация тулов --
+
+    def _dispatch(self, tool_id: str, params: dict, run_id: str) -> Dict[str, object]:
+        dispatch: Dict[str, Callable[[], Dict[str, object]]] = {
+            "pdf-merge": lambda: self._pdf_merge(params, run_id),
+            "pdf-split": lambda: self._pdf_split(params),
+            "pdf-delete-pages": lambda: self._pdf_delete_pages(params),
+            "pdf-rotate": lambda: self._pdf_rotate(params),
+            "pdf-compress": lambda: self._pdf_compress(params),
+            "pdf-to-images": lambda: self._pdf_to_images(params),
+            "pdf-from-images": lambda: self._pdf_from_images(params),
+            "pdf-protect": lambda: self._pdf_protect(params),
+            "pdf-unprotect": lambda: self._pdf_unprotect(params),
+            "img-convert": lambda: self._img_convert(params, run_id),
+            "img-resize": lambda: self._img_resize(params, run_id),
+            "img-compress": lambda: self._img_compress(params, run_id),
+            "ocr-recognize": lambda: self._ocr(params, run_id),
+            "media-convert": lambda: self._media(params, run_id),
+            "doc-convert": lambda: self._doc(params, run_id),
+        }
+        impl = dispatch.get(tool_id)
+        if impl is None:
+            raise ValueError(f"Неизвестная операция: {tool_id}")
+        return impl()
+
+    # -- PDF -----------------------------------------------------------------
+
+    def _pdf_merge(self, params: dict, run_id: str) -> Dict[str, object]:
+        files = self._require_files(params, "files", min_count=2, exts=PDF_EXTS)
+        out = _unique_path(files[0].parent / "merged.pdf")
+        for i, _src in enumerate(files):
+            self._emit({"type": "tool:progress", "run_id": run_id,
+                        "percent": i / len(files) * 100,
+                        "message": f"Объединение {i + 1}/{len(files)}..."})
+        merge_pdfs(files, out)
+        return {"outputs": [self._out_row(out)]}
+
+    def _pdf_split(self, params: dict) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=PDF_EXTS)
+        ranges = str(params.get("ranges") or "").strip() or None
+        out_dir = _unique_dir(src.parent / f"{src.stem}_parts")
+        parts = split_pdf(src, out_dir, ranges=ranges)
+        return {"outputs": [self._out_row(p) for p in parts]}
+
+    def _pdf_delete_pages(self, params: dict) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=PDF_EXTS)
+        pages = str(params.get("pages") or "").strip()
+        if not pages:
+            raise ValueError("Укажите страницы для удаления, например 1,3-5")
+        out = _unique_path(src.parent / f"{src.stem}_edited.pdf")
+        delete_pages(src, pages, out)
+        return {"outputs": [self._out_row(out)]}
+
+    def _pdf_rotate(self, params: dict) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=PDF_EXTS)
+        angle = self._int(params, "angle", default=90)
+        pages = str(params.get("pages") or "").strip() or None
+        out = _unique_path(src.parent / f"{src.stem}_rotated.pdf")
+        rotate_pages(src, out, angle=int(angle), pages=pages)
+        return {"outputs": [self._out_row(out)]}
+
+    def _pdf_compress(self, params: dict) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=PDF_EXTS)
+        level = str(params.get("level") or "medium")
+        out = _unique_path(src.parent / f"{src.stem}_compressed.pdf")
+        stats = compress_pdf(src, out, level=level)
+        return {"outputs": [self._out_row(out)], "stats": stats}
+
+    def _pdf_to_images(self, params: dict) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=PDF_EXTS)
+        fmt = str(params.get("fmt") or "png").lower()
+        dpi = self._int(params, "dpi", default=150, lo=72, hi=600)
+        pages = str(params.get("pages") or "").strip() or None
+        out_dir = _unique_dir(src.parent / f"{src.stem}_images")
+        images = pdf_to_images(src, out_dir, fmt=fmt, dpi=int(dpi), pages=pages)
+        return {"outputs": [self._out_row(p) for p in images]}
+
+    def _pdf_from_images(self, params: dict) -> Dict[str, object]:
+        files = self._require_files(params, "files", min_count=1, exts=IMAGE_EXTS)
+        out = _unique_path(files[0].parent / "images.pdf")
+        images_to_pdf(files, out)
+        return {"outputs": [self._out_row(out)]}
+
+    def _pdf_protect(self, params: dict) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=PDF_EXTS)
+        user_password = str(params.get("user_password") or "")
+        if not user_password:
+            raise ValueError("Укажите пароль")
+        out = _unique_path(src.parent / f"{src.stem}_protected.pdf")
+        protect_pdf(src, out, user_password=user_password,
+                    owner_password=str(params.get("owner_password") or "") or None)
+        return {"outputs": [self._out_row(out)]}
+
+    def _pdf_unprotect(self, params: dict) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=PDF_EXTS)
+        password = str(params.get("password") or "")
+        if not password:
+            raise ValueError("Укажите пароль файла")
+        out = _unique_path(src.parent / f"{src.stem}_unlocked.pdf")
+        decrypt_pdf(src, out, password=password)
+        return {"outputs": [self._out_row(out)]}
+
+    # -- изображения ----------------------------------------------------------
+
+    def _img_convert(self, params: dict, run_id: str) -> Dict[str, object]:
+        files = self._require_files(params, "files", min_count=1, exts=IMAGE_EXTS)
+        fmt = str(params.get("fmt") or "webp").lower().lstrip(".")
+        if fmt not in {"png", "jpg", "jpeg", "webp", "bmp", "ico", "tiff", "tif", "gif"}:
+            raise ValueError(f"Неизвестный целевой формат: {fmt}")
+        quality = self._int(params, "quality", default=85, lo=1, hi=100)
+        max_side = self._int(params, "max_side", default=None, lo=16,
+                             zero_as_none=True)
+        outputs = []
+        for i, src in enumerate(files):
+            self._emit({"type": "tool:progress", "run_id": run_id,
+                        "percent": i / len(files) * 100,
+                        "message": f"Конвертация {i + 1}/{len(files)}: {src.name}"})
+            if src.suffix.lower().lstrip(".") == fmt:
+                out = _unique_path(src.with_name(f"{src.stem}_converted.{fmt}"))
+            else:
+                out = _unique_path(src.with_suffix(f".{fmt}"))
+            convert_image(src, out, fmt=fmt, quality=int(quality), max_side=max_side)
+            outputs.append(self._out_row(out))
+        return {"outputs": outputs}
+
+    def _img_resize(self, params: dict, run_id: str) -> Dict[str, object]:
+        files = self._require_files(params, "files", min_count=1, exts=IMAGE_EXTS)
+        mode = str(params.get("mode") or "percent")
+        percent = self._int(params, "percent", lo=1, hi=1000)
+        width = self._int(params, "width", lo=1)
+        height = self._int(params, "height", lo=1)
+        if mode == "percent" and not percent:
+            raise ValueError("Укажите масштаб в процентах")
+        if mode == "width" and not width:
+            raise ValueError("Укажите ширину")
+        if mode == "height" and not height:
+            raise ValueError("Укажите высоту")
+        if mode == "both" and not (width and height):
+            raise ValueError("Укажите и ширину, и высоту")
+        outputs = []
+        for i, src in enumerate(files):
+            self._emit({"type": "tool:progress", "run_id": run_id,
+                        "percent": i / len(files) * 100,
+                        "message": f"Ресайз {i + 1}/{len(files)}: {src.name}"})
+            out = _unique_path(src.with_name(f"{src.stem}_resized{src.suffix}"))
+            resize_image(src, out,
+                         width=width if mode in {"width", "both"} else None,
+                         height=height if mode in {"height", "both"} else None,
+                         percent=float(percent) if mode == "percent" else None)
+            outputs.append(self._out_row(out))
+        return {"outputs": outputs}
+
+    def _img_compress(self, params: dict, run_id: str) -> Dict[str, object]:
+        files = self._require_files(params, "files", min_count=1, exts=IMAGE_EXTS)
+        quality = self._int(params, "quality", default=72, lo=1, hi=100)
+        max_side = self._int(params, "max_side", default=2000, lo=16,
+                             zero_as_none=True)
+        outputs = []
+        for i, src in enumerate(files):
+            self._emit({"type": "tool:progress", "run_id": run_id,
+                        "percent": i / len(files) * 100,
+                        "message": f"Сжатие {i + 1}/{len(files)}: {src.name}"})
+            out = _unique_path(src.with_name(f"{src.stem}_compressed.webp"))
+            compress_image(src, out, quality=int(quality),
+                           max_side=max_side or None)
+            outputs.append(self._out_row(out))
+        return {"outputs": outputs}
+
+    # -- OCR ------------------------------------------------------------------
+
+    def _ocr(self, params: dict, run_id: str) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file",
+                                     exts=PDF_EXTS | IMAGE_EXTS)
+        lang = str(params.get("lang") or "ru+en")
+        out_format = str(params.get("out_format") or "txt")
+        dpi = self._int(params, "dpi", default=300, lo=96, hi=600)
+        force_ocr = bool(params.get("force_ocr"))
+        self._emit({"type": "tool:progress", "run_id": run_id, "percent": None,
+                    "message": "Распознавание текста (OCR)..."})
+        result = extract_text_from_image_or_pdf(
+            src, lang=lang, out_format=out_format, dpi=int(dpi),
+            force_ocr=force_ocr)
+        return {"outputs": [self._out_row(Path(result["path"]))],
+                "stats": {"pages": result["pages"], "ocr_pages": result["ocr_pages"],
+                          "chars": result["chars"], "model": result["model"]}}
+
+    # -- FFmpeg / Pandoc -------------------------------------------------------
+
+    def _media(self, params: dict, run_id: str) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=MEDIA_EXTS)
+        target = str(params.get("target") or "mp3").lower()
+        if target not in MEDIA_TARGETS:
+            raise ValueError(f"Целевой формат {target} не поддерживается")
+        quality = self._int(params, "quality", default=7, lo=1, hi=10)
+        fps = self._int(params, "fps", default=12, lo=1, hi=60)
+        width = self._int(params, "width", default=480, lo=0)
+        # mp4 -> mp4 перезаписал бы источник: направляем в <имя>_converted
+        out = None
+        if src.suffix.lower().lstrip(".") == target:
+            out = _unique_path(src.with_name(f"{src.stem}_converted.{target}"))
+        cancel = self._runs[run_id]["cancel_event"]
+        result = convert_media(src, target=target, out_path=out,
+                               quality=int(quality), fps=int(fps), width=int(width),
+                               progress_cb=self._progress_cb(run_id),
+                               cancel_event=cancel)
+        return {"outputs": [self._out_row(Path(result["path"]))],
+                "stats": {"in_mb": result["in_mb"], "out_mb": result["out_mb"],
+                          "seconds": result["seconds"], "target": result["target"]}}
+
+    def _doc(self, params: dict, run_id: str) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=DOC_EXTS)
+        target = str(params.get("target") or "docx").lower()
+        if target not in DOC_OUTPUT:
+            raise ValueError(f"Целевой формат {target} не поддерживается")
+        out = None
+        if src.suffix.lower().lstrip(".") == target:
+            out = _unique_path(src.with_name(f"{src.stem}_converted.{target}"))
+        cancel = self._runs[run_id]["cancel_event"]
+        result = convert_document(src, target=target, out_path=out,
+                                  progress_cb=self._progress_cb(run_id),
+                                  cancel_event=cancel)
+        return {"outputs": [self._out_row(Path(result["path"]))],
+                "stats": {"in_mb": result["in_mb"], "out_mb": result["out_mb"],
+                          "seconds": result["seconds"], "target": result["target"]}}

@@ -18,10 +18,9 @@ from pathlib import Path
 
 APP_NAME = "FileAnvil"
 
-# Текущая версия — Спринт 2. 0.1.0 будет присвоена только готовой программе
-# после Спринта 3 (спринт 1 != 0.1.0).
-APP_VERSION = "0.0.2"
-APP_SPRINT = 2
+# Текущая версия — Спринт 3 (GUI). 0.1.0 присваивается готовой программе.
+APP_VERSION = "0.1.0"
+APP_SPRINT = 3
 
 if getattr(sys, "frozen", False):
     # Приложение упаковано PyInstaller: держим данные рядом с исполняемым файлом,
@@ -32,7 +31,10 @@ else:
 
 BIN_DIR = BASE_DIR / "bin"        # портативные движки: ffmpeg(.exe), pandoc(.exe)
 MODELS_DIR = BASE_DIR / "models"  # ONNX-модели OCR и словари символов
-UI_DIR = BASE_DIR / "ui"          # интерфейс HTML/CSS/JS (появится в Спринте 3)
+UI_DIR = BASE_DIR / "ui"          # интерфейс HTML/CSS/JS (Спринт 3)
+
+# Настройки GUI (тема, язык) — рядом с программой, в духе портативности.
+SETTINGS_PATH = BASE_DIR / "settings.json"
 
 USER_AGENT = f"{APP_NAME}/{APP_VERSION} (portable module downloader)"
 

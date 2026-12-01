@@ -1,10 +1,13 @@
 # -*- coding: utf-8 -*-
 """
-main.py — точка входа и смоук-тесты Спринта 1 FileAnvil (v0.0.1).
+main.py — точка входа FileAnvil (v0.1.0, Спринт 3: GUI).
 
-Полноценного GUI ещё нет (появится в Спринте 3 как 0.1.0), поэтому команда
-проекта и тестировщики могут проверить встроенное ядро и менеджер модулей
-из консоли:
+Графический интерфейс (HTML/CSS/JS в ./ui, окно pywebview, мост bridge.Api):
+
+    python main.py gui                        — запустить приложение
+
+Интерфейс и CLI-команды используют одно и то же ядро и менеджер модулей,
+поэтому консоль остаётся для тестировщиков и автоматизации:
 
     python main.py status                     — таблица статусов модулей
     python main.py ensure ffmpeg|pandoc|ocr_cyrillic [--force]
@@ -64,10 +67,34 @@ DEMO_FONT_CANDIDATES = [
 
 # ------------------------------------------------------------------ команды --
 
+def cmd_gui(_args) -> int:
+    """Спринт 3: нативное окно pywebview с интерфейсом ./ui/index.html."""
+    try:
+        import webview                                   # pywebview
+    except ImportError:
+        print("  pywebview не установлен. Выполните: pip install -r requirements.txt")
+        print("  (на Linux также нужна библиотека GTK или QT для нативного окна)")
+        return 1
+
+    from bridge import Api
+    api = Api()
+    window = webview.create_window(
+        f"{config.APP_NAME} {config.APP_VERSION}",
+        str(config.UI_DIR / "index.html"),
+        js_api=api,
+        width=1180, height=780,
+        min_size=(920, 600),
+    )
+    api.set_window(window)
+    log.info("Запуск GUI: %s %s (pywebview)", config.APP_NAME, config.APP_VERSION)
+    webview.start(debug=False)          # debug=True открывает инструменты разработчика
+    return 0
+
+
 def cmd_version(_args) -> int:
     print(f"{config.APP_NAME} {config.APP_VERSION} (Спринт {config.APP_SPRINT})")
     print("План версий: 0.0.1 -> Спринт 1, 0.0.2 -> Спринт 2, "
-          "0.1.0 -> готовая программа после Спринта 3.")
+          "0.1.0 -> готовая программа (Спринт 3, GUI).")
     return 0
 
 
@@ -324,11 +351,12 @@ def cmd_demo(_args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="main.py",
-        description=f"{config.APP_NAME} {config.APP_VERSION} — Спринт 2: "
-                    "встроенное ядро + менеджер модулей + запуск FFmpeg/Pandoc "
-                    "(GUI появится в Спринте 3)")
+        description=f"{config.APP_NAME} {config.APP_VERSION} — универсальный "
+                    "локальный конвертер и менеджер файлов (Zero Setup)")
     sub = parser.add_subparsers(dest="command", required=True)
 
+    sub.add_parser("gui", help="запустить графический интерфейс "
+                               "(pywebview + ./ui)").set_defaults(func=cmd_gui)
     sub.add_parser("version", help="версия приложения").set_defaults(func=cmd_version)
     sub.add_parser("status", help="статус внешних модулей").set_defaults(func=cmd_status)
 
