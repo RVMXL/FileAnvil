@@ -14,8 +14,8 @@ pywebview (нативное окно ОС) + HTML5/CSS3/Vanilla JS (Bento Grid �
 
 | Версия | Спринт | Содержание | Статус |
 |--------|--------|------------|--------|
-| 0.0.1 | **Спринт 1** | Архитектура, встроенное ядро (PDF/изображения/OCR RU+EN), менеджер модулей с асинхронной докачкой | ✅ **текущая** |
-| 0.0.2 | Спринт 2 | `cliRunner.py` — запуск FFmpeg и Pandoc с парсингом прогресса CLI | ⏳ план |
+| 0.0.1 | Спринт 1 | Архитектура, встроенное ядро (PDF/изображения/OCR RU+EN), менеджер модулей с асинхронной докачкой | ✅ готова |
+| 0.0.2 | **Спринт 2** | `cliRunner.py` — запуск FFmpeg и Pandoc с парсингом прогресса CLI | ✅ **текущая** |
 | 0.1.0 | Спринт 3 | Современный GUI: Drag-and-Drop, плитки инструментов, модальные окна установки модулей, темы, RU/EN | ⏳ план |
 
 > Версия **0.1.0** присваивается только готовой программе после Спринта 3.
@@ -64,7 +64,26 @@ pywebview (нативное окно ОС) + HTML5/CSS3/Vanilla JS (Bento Grid �
 - `status()` — сводка «готов / не установлен / версия / размер» для плитки
   «Модули» в интерфейсе.
 
-## Быстрый старт (Спринт 1 — без GUI)
+## Конвертер видео/аудио и документов (`cliRunner.py`, Спринт 2)
+
+Обертка над CLI скачанных движков с единым контрактом прогресса (как у
+докачки модулей): `CliTask` (state/percent/message/speed) + колбэк,
+отмена через `cancel_event` (terminate → состояние canceled).
+
+**Видео/аудио** (`convert_media`): mp4/mkv (libx264 CRF), webm (VP9 +
+Opus), gif (палитра palettegen/paletteuse), mp3/m4a/wav/ogg/flac;
+извлечение аудио из видео; quality 1..10 отображается в CRF/-q:a/-b:a.
+FFmpeg запускается с `-progress pipe:1` — проценты считаются как
+out_time / длительность источника (ffprobe); у Pandoc протокола
+прогресса нет — спиннер со стадиями и таймером.
+
+**Документы** (`convert_document`): вход md, docx, html, epub, txt, odt,
+csv/tsv/json; выход docx, html, md, epub, txt, rtf, odt (RTF — только
+на выход); html — со --standalone. При отсутствии движка обе операции
+выбрасывают `NeedsModuleError` — тот же сценарий «модальное окно →
+докачка в один клик → продолжение обработки».
+
+## Быстрый старт (Спринт 2 — без GUI)
 
 ```bash
 pip install -r requirements.txt
@@ -73,8 +92,15 @@ python main.py status              # какие модули уже устано
 python main.py demo                # самопроверка ядра: PDF, изображения, OCR
 python main.py ensure ocr_cyrillic # докачать языковой пакет OCR (≈9 МБ)
 python main.py ocr scan.png --lang ru+en --out docx
+python main.py convert-media video.mp4 --to mp3 --quality 8
+python main.py convert-media video.mp4 --to gif --width 320 --fps 10
+python main.py convert-doc notes.md --to docx
 python main.py version             # версия и план релизов
 ```
+
+FFmpeg и Pandoc для двух последних команд ставить не нужно — при первом
+запуске программа сама предложит докачать portable-сборку (≈90 и ≈35 МБ)
+и продолжит конвертацию.
 
 ## Структура репозитория
 
@@ -83,8 +109,9 @@ python main.py version             # версия и план релизов
 | `core/coreConverter.py` | Встроенное ядро: операции PDF (pymupdf/pypdf), изображения (Pillow/cairosvg), OCR (rapidocr) |
 | `core/__init__.py` | Публичный API ядра |
 | `engineManager.py` | Менеджер модулей: проверка, зеркала, асинхронная докачка с прогрессом |
+| `cliRunner.py` | Обертка над CLI FFmpeg/Pandoc: парсинг прогресса, отмена, convert_media / convert_document |
 | `config.py` | Пути (с учётом упаковки PyInstaller), версия, константы сети |
-| `main.py` | Точка входа: CLI `status / ensure / ocr / demo` (смоук-тесты) |
+| `main.py` | Точка входа: CLI `status / ensure / ocr / convert-media / convert-doc / demo` |
 | `ui/` | Интерфейс HTML/CSS/JS (появится в Спринте 3, версия 0.1.0) |
 | `bin/`, `models/` | Движки FFmpeg/Pandoc и модели OCR — докачиваются сами, в репозитории не хранятся |
 | `requirements.txt`, `CHANGELOG.md` | Зависимости и чейнжлог версий |
