@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import tempfile
 import traceback
@@ -90,7 +91,10 @@ def cmd_gui(_args) -> int:
     api.set_window(window)
     log.info("Запуск GUI: %s %s (pywebview)", config.APP_NAME, config.APP_VERSION)
     webview.start(debug=False)          # debug=True открывает инструменты разработчика
-    return 0
+    # Окно закрыто: выходим сразу, минуя atexit. Выгрузка pythonnet
+    # (Python.Runtime.Loader.Shutdown) в замороженной сборке может упасть
+    # уже после успешной работы и показать ложный диалог ошибки при выходе.
+    os._exit(0)
 
 
 def cmd_version(_args) -> int:
@@ -118,12 +122,16 @@ def cmd_smoke(_args) -> int:
         _guilib_initialize()       # импортирует бэкенд платформы без окна
         backend = getattr(_sys.modules.get("webview.guilib"), "guilib", None)
         name = getattr(backend, "__name__", "?")
-        print(f"smoke OK: pywebview, backend={name}")
-        return 0
+        log_path.write_text(f"smoke OK: pywebview, backend={name}", encoding="utf-8")
+        # Без atexit: выгрузка pythonnet в atexit может уронить процесс
+        # уже после успешной проверки (наблюдали в CI: «smoke OK», а код
+        # возврата 1 из-за сбоя Shutdown на выходе) — поэтому детерминированный
+        # выход сразу с нужным кодом.
+        os._exit(0)
     except BaseException:
         import traceback as _tb
         log_path.write_text(_tb.format_exc(), encoding="utf-8")
-        return 1
+        os._exit(1)
 
 
 def cmd_status(_args) -> int:
