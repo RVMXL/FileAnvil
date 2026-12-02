@@ -25,8 +25,13 @@ cliRunner — обертка над CLI скачанных движков FFmpeg
 
 Высокоуровневые операции (ТЗ: «запуск скачанных FFmpeg и Pandoc»):
 * convert_media()      — видео/аудио: mp4/mkv/webm/gif, mp3/m4a/wav/ogg/flac;
-* convert_document()   — документы через Pandoc: docx/html/md/epub/txt/rtf/odt.
-Обе проверяют наличие движка и при отсутствии выбрасывают NeedsModuleError
+* convert_document()   — документы через Pandoc: docx/html/md/epub/txt/rtf/odt
+                          + tex/rst/mediawiki (0.3.0) и pdf через движок typst;
+* trim_media()         — обрезка видео/аудио по времени (0.3.0);
+* normalize_volume()   — нормализация громкости loudnorm (0.3.0);
+* extract_frames()     — кадр по метке времени или серия кадров (0.3.0);
+* make_slideshow()     — слайд-шоу из картинок с музыкой (0.3.0).
+Все проверяют наличие движка и при отсутствии выбрасывают NeedsModuleError
 с готовым текстом для модального окна — сценарий «показать окно → докачать
 → продолжить обработку» полностью совпадает с OCR из Спринта 1.
 """
@@ -34,7 +39,9 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -344,7 +351,7 @@ def run_pandoc(args: Sequence[str], progress_cb: Optional[ProgressCb] = None,
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True,
                             encoding="utf-8", errors="replace",
-                            cwd=str(config.BASE_DIR))
+                            cwd=str(config.BASE_DIR), env=_engine_env())
 
     stderr_lines: List[str] = []
 
@@ -407,11 +414,14 @@ def _clamp_quality(quality: int) -> int:
     return max(1, min(10, int(quality)))
 
 
-def _media_args(src: Path, dst: Path, target: str, quality: int,
-                fps: int, width: int) -> List[str]:
-    """Аргументы FFmpeg между -i и выходным файлом, по целевому формату."""
+def _encode_args(target: str, quality: int, fps: int,
+                 width: int) -> List[str]:
+    """
+    Аргументы кодирования FFmpeg по целевому формату (без входа и выхода):
+    их используют и конвертер, и операции над видео/аудио Спринта 5.
+    """
     q = _clamp_quality(quality)
-    args: List[str] = ["-i", str(src)]
+    args: List[str] = []
 
     if target == "mp3":
         # -q:a у libmp3lame: 0 — лучшее, 9 — худшее; шкала качества 1..10
@@ -445,8 +455,14 @@ def _media_args(src: Path, dst: Path, target: str, quality: int,
                  "-loop", "0"]
     else:                                                 # pragma: no cover
         raise ValueError(f"Неизвестный целевой формат: {target}")
-    args.append(str(dst))
     return args
+
+
+def _media_args(src: Path, dst: Path, target: str, quality: int,
+                fps: int, width: int) -> List[str]:
+    """Аргументы FFmpeg между -i и выходным файлом, по целевому формату."""
+    return ["-i", str(src), *_encode_args(target, quality, fps, width),
+            str(dst)]
 
 
 def convert_media(src: PathLike, target: str = "mp3",
@@ -502,11 +518,304 @@ def convert_media(src: PathLike, target: str = "mp3",
             "seconds": seconds, "duration_sec": duration, "target": target}
 
 
+# ------------------------------------------- операции над видео/аудио -------
+# Спринт 5 (0.3.0): четыре группы операций, которые ждут от «GUI для FFmpeg»:
+# обрезка по времени, нормализация громкости, кадры и слайд-шоу.
+
+LOUDNORM_FILTER = "loudnorm=I=-16:TP=-1.5:LRA=11"   # EBU R128: -16 LUFS, пик -1.5 dBTP
+
+
+def _container_for(src: Path) -> str:
+    """
+    Целевой контейнер операции: сохраняем формат источника, если он входит
+    в целевые форматы конвертера; экзотические контейнеры (avi, mov, wmv,
+    ts, m4v) перекодируем в mp4, аудиокодеки без контейнера (aac, opus,
+    wma) — в mp3.
+    """
+    ext = src.suffix.lower().lstrip(".")
+    if ext in MEDIA_TARGETS:
+        return ext
+    if ext in {"aac", "opus", "wma"}:
+        return "mp3"
+    return "mp4"
+
+
+def _parse_time(value) -> float:
+    """Время в секундах: 90, 90.5, '1:30' или '00:01:30'."""
+    text = str(value).strip()
+    if not text:
+        raise ValueError("Не указано время")
+    if ":" in text:
+        parts = text.split(":")
+        try:
+            seconds = 0.0
+            for part in parts:
+                seconds = seconds * 60 + float(part.replace(",", "."))
+            return seconds
+        except ValueError as exc:
+            raise ValueError(f"Не удалось разобрать время «{value}»") from exc
+    try:
+        return float(text.replace(",", "."))
+    except ValueError as exc:
+        raise ValueError(f"Не удалось разобрать время «{value}»") from exc
+
+
+def trim_media(src: PathLike, out_path: Optional[PathLike] = None,
+               start: float = 0.0, end: Optional[float] = None,
+               quality: int = 7,
+               progress_cb: Optional[ProgressCb] = None,
+               cancel_event: Optional[threading.Event] = None,
+               ) -> Dict[str, object]:
+    """
+    Обрезка видео/аудио по времени: start и end — секунды или 'HH:MM:SS'.
+    Контейнер сохраняется (mp4 -> mp4); точный рез делается декодированием
+    (-ss после -i), encode-параметры те же, что у конвертера форматов.
+    Возвращает {'path', 'in_mb', 'out_mb', 'seconds', 'target', 'duration_sec'}.
+    """
+    src_path = Path(src)
+    if not src_path.is_file():
+        raise FileNotFoundError(f"Файл не найден: {src_path}")
+    if not engine_manager.is_ready("ffmpeg"):
+        _raise_needs_module("ffmpeg")
+    start_sec = _parse_time(start)
+    if start_sec < 0:
+        raise ValueError("Начало не может быть отрицательным")
+    end_sec = _parse_time(end) if end not in (None, "") else None
+    if end_sec is None:
+        raise ValueError("Укажите конец фрагмента")
+    if end_sec <= start_sec:
+        raise ValueError("Конец фрагмента должен быть позже начала")
+
+    target = _container_for(src_path)
+    out = Path(out_path) if out_path else src_path.with_name(
+        f"{src_path.stem}_trimmed.{target}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    duration = end_sec - start_sec
+    # обрезка не должна менять размер кадра: width=0 — «как есть»
+    encode = _encode_args(target, quality, fps=12, width=0)
+    args = ["-i", str(src_path), "-ss", f"{start_sec:.3f}",
+            "-to", f"{end_sec:.3f}", *encode, str(out)]
+    started = time.monotonic()
+    run_ffmpeg(args, duration=duration, progress_cb=progress_cb,
+               cancel_event=cancel_event)
+
+    in_mb = src_path.stat().st_size / 1e6
+    out_mb = out.stat().st_size / 1e6
+    seconds = round(time.monotonic() - started, 1)
+    log.info("Обрезка %s [%s..%s] -> %s: %.1f с",
+             src_path.name, start_sec, end_sec, out.name, duration)
+    return {"path": str(out), "in_mb": round(in_mb, 2), "out_mb": round(out_mb, 2),
+            "seconds": seconds, "duration_sec": round(duration, 2),
+            "target": target}
+
+
+def normalize_volume(src: PathLike, out_path: Optional[PathLike] = None,
+                     progress_cb: Optional[ProgressCb] = None,
+                     cancel_event: Optional[threading.Event] = None,
+                     ) -> Dict[str, object]:
+    """
+    Нормализация громкости (EBU R128 loudnorm: -16 LUFS). У видео-файлов
+    видеопоток копируется без перекодирования, аудио приводится к целевой
+    громкости; аудио-файлы перекодируются целиком. GIF пропускается без
+    изменений (звука нет). Возвращает {'path', 'in_mb', 'out_mb',
+    'seconds', 'target'}.
+    """
+    src_path = Path(src)
+    if not src_path.is_file():
+        raise FileNotFoundError(f"Файл не найден: {src_path}")
+    if not engine_manager.is_ready("ffmpeg"):
+        _raise_needs_module("ffmpeg")
+
+    target = _container_for(src_path)
+    out = Path(out_path) if out_path else src_path.with_name(
+        f"{src_path.stem}_normalized.{target}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    if target == "gif":                     # анимация без звука — копия как есть
+        args = ["-i", str(src_path), "-c", "copy", str(out)]
+    elif target == "webm":
+        args = ["-i", str(src_path), "-af", LOUDNORM_FILTER,
+                "-c:v", "copy", "-c:a", "libopus", "-b:a", "128k", str(out)]
+    elif target in {"mp4", "mkv"}:
+        args = ["-i", str(src_path), "-af", LOUDNORM_FILTER,
+                "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart", str(out)]
+    else:                                    # аудио-контейнер
+        args = ["-i", str(src_path), "-vn", "-af", LOUDNORM_FILTER,
+                *_encode_args(target, 7, fps=12, width=0), str(out)]
+
+    duration: Optional[float] = None
+    try:
+        duration = probe_media_duration(src_path)
+    except CliError as exc:
+        log.warning("Не удалось определить длительность: %s", exc)
+
+    started = time.monotonic()
+    run_ffmpeg(args, duration=duration, progress_cb=progress_cb,
+               cancel_event=cancel_event)
+    in_mb = src_path.stat().st_size / 1e6
+    out_mb = out.stat().st_size / 1e6
+    seconds = round(time.monotonic() - started, 1)
+    log.info("Нормализация громкости %s -> %s: %.1f с",
+             src_path.name, out.name, seconds)
+    return {"path": str(out), "in_mb": round(in_mb, 2), "out_mb": round(out_mb, 2),
+            "seconds": seconds, "target": target}
+
+
+def extract_frames(src: PathLike, out_dir: Optional[PathLike] = None,
+                   mode: str = "single", at: float = 0.0, fps: int = 1,
+                   fmt: str = "png",
+                   progress_cb: Optional[ProgressCb] = None,
+                   cancel_event: Optional[threading.Event] = None,
+                   ) -> Dict[str, object]:
+    """
+    Кадры из видео. mode='single' — один кадр по метке времени (быстрый
+    seek: -ss перед -i); mode='sequence' — серия кадров с частотой fps.
+    fmt — png или jpg. Возвращает {'paths', 'count', 'out_dir', 'fmt'}.
+    """
+    src_path = Path(src)
+    if not src_path.is_file():
+        raise FileNotFoundError(f"Файл не найден: {src_path}")
+    if not engine_manager.is_ready("ffmpeg"):
+        _raise_needs_module("ffmpeg")
+    fmt = str(fmt).lower().strip(".")
+    if fmt not in {"png", "jpg", "jpeg"}:
+        raise ValueError("Кадры сохраняются в png или jpg")
+    ext = "jpg" if fmt == "jpeg" else fmt
+
+    out = Path(out_dir) if out_dir else src_path.parent / f"{src_path.stem}_frames"
+    out.mkdir(parents=True, exist_ok=True)
+    started = time.monotonic()
+
+    if mode == "single":
+        at_sec = _parse_time(at if at not in (None, "") else 0.0)
+        if at_sec < 0:
+            raise ValueError("Метка времени не может быть отрицательной")
+        path = out / f"{src_path.stem}_at_{int(at_sec * 1000):06d}ms.{ext}"
+        args = ["-ss", f"{at_sec:.3f}", "-i", str(src_path),
+                "-frames:v", "1", str(path)]
+        run_ffmpeg(args, duration=None, progress_cb=progress_cb,
+                   cancel_event=cancel_event)
+        created = [path]
+    elif mode == "sequence":
+        fps = max(1, min(60, int(fps or 1)))
+        pattern = out / f"{src_path.stem}_frame_%05d.{ext}"
+        args = ["-i", str(src_path), "-vf", f"fps={fps}", str(pattern)]
+        run_ffmpeg(args, duration=None, progress_cb=progress_cb,
+                   cancel_event=cancel_event)
+        created = sorted(p for p in out.iterdir() if p.is_file()
+                         and p.stem.startswith(f"{src_path.stem}_frame_"))
+        if not created:
+            raise CliError("FFmpeg не сохранил ни одного кадра")
+    else:
+        raise ValueError("mode должен быть 'single' или 'sequence'")
+
+    seconds = round(time.monotonic() - started, 1)
+    log.info("Кадры %s: %d шт. (%s) за %.1f с", src_path.name,
+             len(created), mode, seconds)
+    return {"paths": [str(p) for p in created], "count": len(created),
+            "out_dir": str(out), "fmt": ext, "seconds": seconds}
+
+
+def make_slideshow(sources: Sequence[PathLike], out_path: Optional[PathLike] = None,
+                   duration: float = 3.0, fps: int = 30, width: int = 1920,
+                   audio: Optional[PathLike] = None, quality: int = 7,
+                   progress_cb: Optional[ProgressCb] = None,
+                   cancel_event: Optional[threading.Event] = None,
+                   ) -> Dict[str, object]:
+    """
+    Слайд-шоу из картинок: каждая показывается duration секунд, кадры
+    склеиваются concat-демуксером FFmpeg; при указании audio дорожка
+    вшивается в ролик (длина ролика = суммарная длительность картинок;
+    звук обрезается, если короче, ролик — если короче звука). Порядок
+    слайдов = порядок списка. Возвращает {'path', 'slides', 'seconds',
+    'out_mb', 'duration_sec'}.
+    """
+    paths = [Path(s) for s in sources]
+    if len(paths) < 1:
+        raise ValueError("Для слайд-шоу нужно минимум одна картинка")
+    for p in paths:
+        if not p.is_file():
+            raise FileNotFoundError(f"Файл не найден: {p}")
+    if not engine_manager.is_ready("ffmpeg"):
+        _raise_needs_module("ffmpeg")
+    duration = max(0.5, min(60.0, float(duration or 3.0)))
+    fps = max(1, min(60, int(fps or 30)))
+    width = max(256, min(3840, int(width or 1920)))
+
+    first = paths[0]
+    out = Path(out_path) if out_path else first.with_name(
+        f"{first.parent.name or 'slideshow'}.mp4")
+    if out.suffix.lower() != ".mp4":
+        out = out.with_suffix(".mp4")
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    # concat-файл: список картинок с длительностью; последнюю повторяем
+    # без duration (особенность concat-демуксера)
+    tmp_dir = Path(tempfile.mkdtemp(prefix="fa_slideshow_"))
+    total = duration * len(paths)
+    try:
+        lines: List[str] = []
+        for p in paths:
+            safe = str(p.resolve()).replace("'", "'\\''")
+            lines.append(f"file '{safe}'")
+            lines.append(f"duration {duration:g}")
+        safe_last = str(paths[-1].resolve()).replace("'", "'\\''")
+        lines.append(f"file '{safe_last}'")
+        concat_file = tmp_dir / "slides.txt"
+        concat_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        args = ["-f", "concat", "-safe", "0", "-i", str(concat_file)]
+        if audio:
+            audio_path = Path(audio)
+            if not audio_path.is_file():
+                raise FileNotFoundError(f"Аудиофайл не найден: {audio_path}")
+            args += ["-i", str(audio_path)]
+        crf = max(14, min(35, 35 - (_clamp_quality(quality) - 1) * 2))
+        args += ["-vf", f"scale={width}:-2,fps={fps},format=yuv420p",
+                 "-c:v", "libx264", "-crf", str(crf), "-preset", "veryfast"]
+        if audio:
+            args += ["-c:a", "aac", "-b:a", "192k", "-shortest"]
+        else:
+            args += ["-t", f"{total:.3f}"]
+        args += ["-movflags", "+faststart", str(out)]
+
+        started = time.monotonic()
+        run_ffmpeg(args, duration=total, progress_cb=progress_cb,
+                   cancel_event=cancel_event)
+    finally:
+        import shutil
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    seconds = round(time.monotonic() - started, 1)
+    out_mb = out.stat().st_size / 1e6
+    log.info("Слайд-шоу: %d слайдов, %.1f с -> %s", len(paths), total, out)
+    return {"path": str(out), "slides": len(paths), "duration_sec": round(total, 2),
+            "seconds": seconds, "out_mb": round(out_mb, 2)}
+
+
 # ============================================================ ДОКУМЕНТЫ =====
 
+# Спринт 5 (0.3.0): вход расширен LaTeX (.tex), reStructuredText (.rst) и
+# MediaWiki (.wiki/.mediawiki); выход — тем же форматом плюс «pdf»
+# (рендер через движок typst, см. convert_document).
 DOC_INPUT_EXTS = {".md", ".markdown", ".docx", ".html", ".htm", ".epub",
-                  ".txt", ".odt", ".csv", ".tsv", ".json"}
-DOC_OUTPUT = {"docx", "html", "md", "epub", "txt", "rtf", "odt"}
+                  ".txt", ".odt", ".csv", ".tsv", ".json",
+                  ".tex", ".latex", ".rst", ".wiki", ".mediawiki"}
+DOC_OUTPUT = {"docx", "html", "md", "epub", "txt", "rtf", "odt",
+              "latex", "rst", "mediawiki", "pdf"}
+
+
+def _engine_env() -> Dict[str, str]:
+    """
+    Окружение для запуска Pandoc: ./bin добавляется в PATH, чтобы pandoc
+    нашел движок typst рядом с собой (typst ставится той же программой).
+    """
+    env = dict(os.environ)
+    bin_dir = str(config.BIN_DIR)
+    env["PATH"] = bin_dir + (os.pathsep + env["PATH"] if env.get("PATH") else "")
+    return env
 
 
 def convert_document(src: PathLike, target: str = "docx",
@@ -516,9 +825,14 @@ def convert_document(src: PathLike, target: str = "docx",
                      ) -> Dict[str, object]:
     """
     Конвертация документов через докачанный Pandoc (вход: md, docx,
-    html/htm, epub, txt, odt, csv/tsv/json; выход: docx, html, md, epub,
-    txt, rtf, odt). RTF — только на выход (читателя RTF в Pandoc нет).
+    html/htm, epub, txt, odt, csv/tsv/json, tex/latex, rst, wiki/mediawiki;
+    выход: docx, html, md, epub, txt, rtf, odt, tex/latex, rst, mediawiki
+    и pdf). RTF — только на выход (читателя RTF в Pandoc нет).
     html собирается со --standalone (полная страница со стилями).
+
+    target='pdf' — рендер через движок typst (pandoc --pdf-engine=typst):
+    pandoc должен быть установлен, typst докачивается при отсутствии
+    (NeedsModuleError для модального окна; ensure() по ключу «typst»).
 
     При отсутствии Pandoc — NeedsModuleError для модального окна.
     Возвращает {'path', 'in_mb', 'out_mb', 'seconds', 'target'}.
@@ -535,13 +849,18 @@ def convert_document(src: PathLike, target: str = "docx",
                          f"Входные форматы: {', '.join(sorted(DOC_INPUT_EXTS))}")
     if not engine_manager.is_ready("pandoc"):
         _raise_needs_module("pandoc")
+    if target == "pdf" and not engine_manager.is_ready("typst"):
+        _raise_needs_module("typst")
 
-    out = Path(out_path) if out_path else src_path.with_suffix(f".{target}")
+    suffix = "pdf" if target == "pdf" else target
+    out = Path(out_path) if out_path else src_path.with_suffix(f".{suffix}")
     out.parent.mkdir(parents=True, exist_ok=True)
 
     args = [str(src_path), "-o", str(out)]
     if target == "html":
         args.append("--standalone")
+    elif target == "pdf":
+        args += ["--pdf-engine", "typst"]
 
     started = time.monotonic()
     run_pandoc(args, progress_cb=progress_cb, cancel_event=cancel_event)
@@ -550,6 +869,6 @@ def convert_document(src: PathLike, target: str = "docx",
     out_mb = out.stat().st_size / 1e6
     seconds = round(time.monotonic() - started, 1)
     log.info("Документ %s -> %s: %.1f МБ -> %.1f МБ, %.1f с",
-             src_path.name, target, in_mb, out_mb, seconds)
+             src_path.name, suffix, in_mb, out_mb, seconds)
     return {"path": str(out), "in_mb": round(in_mb, 2), "out_mb": round(out_mb, 2),
-            "seconds": seconds, "target": target}
+            "seconds": seconds, "target": suffix}

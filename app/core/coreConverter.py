@@ -8,8 +8,13 @@ coreConverter — встроенное ядро конвертации (Спри
 Разделы:
   * PDF (pymupdf + pypdf): слияние, разделение, удаление/поворот страниц,
     сжатие, PDF в картинки и картинки в PDF, защита/снятие пароля;
+  * Книги и документы в PDF (pymupdf): EPUB, XPS/OpenXPS, FB2, CBZ/CBR
+    и SVG конвертируются тем же движком, что и остальной PDF (0.3.0);
   * Изображения (Pillow + cairosvg): PNG, JPG, WEBP, BMP, ICO, TIFF, SVG,
-    ресайз и сжатие;
+    HEIC/HEIF и AVIF на входе (плагины pillow-heif / pillow-avif, 0.3.0),
+    ресайз и сжатие; сборка GIF/WebP-анимаций из набора картинок;
+  * Таблицы (openpyxl): XLSX в CSV/JSON и CSV/JSON в XLSX (0.3.0);
+  * Субтитры (стандартная библиотека): SRT <-> VTT <-> SBV (0.3.0);
   * OCR (rapidocr_onnxruntime): распознавание русского и английского текста
     со сканов и фото. Для русского при первом обращении требуется языковой
     пакет (cyrillic_PP-OCRv3_rec.onnx + cyrillic_dict.txt) в ./models —
@@ -21,6 +26,7 @@ coreConverter — встроенное ядро конвертации (Спри
 from __future__ import annotations
 
 import io
+import json
 import logging
 import platform
 import time
@@ -41,6 +47,23 @@ except Exception as _exc:               # pragma: no cover — только SVG-
     cairosvg = None
     logging.getLogger("coreConverter").warning(
         "cairosvg недоступен (%s): SVG не будет конвертироваться", _exc)
+
+# Плагины форматов современных фото (0.3.0): HEIC/HEIF (фото iPhone) и AVIF.
+# Подключаются к уже установленному Pillow: после регистрации READ_EXTENSIONS
+# расширяются, и все операции с изображениями (конвертация, ресайз, сжатие,
+# картинки в PDF/анимацию, OCR) автоматически принимают новые форматы.
+try:
+    from pillow_heif import register_heif_opener
+    register_heif_opener()
+except Exception as _exc:               # pragma: no cover — сборка без pillow-heif
+    logging.getLogger("coreConverter").warning(
+        "pillow-heif недоступен (%s): HEIC/HEIF не будет читаться", _exc)
+
+try:
+    import pillow_avif                  # noqa: F401 — плагин регистрирует сам себя
+except Exception as _exc:               # pragma: no cover — сборка без pillow-avif
+    logging.getLogger("coreConverter").warning(
+        "pillow-avif-plugin недоступен (%s): AVIF не будет читаться", _exc)
 
 log = logging.getLogger("coreConverter")
 
@@ -359,7 +382,8 @@ def decrypt_pdf(src: PathLike, out_path: PathLike, password: str) -> Path:
 # ========================================================== ИЗОБРАЖЕНИЯ ======
 
 READ_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".ico",
-                    ".tif", ".tiff", ".gif", ".svg"}
+                    ".tif", ".tiff", ".gif", ".svg",
+                    ".heic", ".heif", ".avif"}   # 0.3.0: фото iPhone и AVIF
 SAVE_FORMATS = {"png": "PNG", "jpg": "JPEG", "jpeg": "JPEG", "webp": "WEBP",
                 "bmp": "BMP", "ico": "ICO", "tiff": "TIFF", "tif": "TIFF",
                 "gif": "GIF"}
@@ -732,4 +756,433 @@ def _save_ocr_result(src_path: Path, full_text: str, pages_text: List[str],
     out.parent.mkdir(parents=True, exist_ok=True)
     doc.save(out, garbage=3, deflate=True)
     doc.close()
+    return out
+
+# ================================================== КНИГИ И ДОКУМЕНТЫ В PDF ==
+#
+# Спринт 5 (0.3.0): встроенный PyMuPDF открывает не только PDF — тот же
+# движок читает электронные книги и документы (EPUB, XPS/OpenXPS, FB2,
+# комикс-архивы CBZ/CBR и векторный SVG) и умеет сохранить их как PDF.
+# Никаких новых движков не требуется — направление достаётся бесплатно.
+
+DOCS_PDF_EXTS = {".epub", ".xps", ".oxps", ".fb2", ".cbz", ".cbr", ".svg"}
+
+
+def docs_to_pdf(src: PathLike, out_path: Optional[PathLike] = None) -> Path:
+    """
+    Книга/документ (EPUB, XPS/OpenXPS, FB2, CBZ/CBR, SVG) -> PDF.
+
+    fitz.open читает документ, convert_to_pdf() готовит PDF-байты тем же
+    движком, что и остальные PDF-операции; сохраняем с дефлат-сжатием.
+    Возвращает путь к созданному файлу.
+    """
+    path = Path(src)
+    if not path.is_file():
+        raise FileNotFoundError(f"Файл не найден: {path}")
+    if path.suffix.lower() not in DOCS_PDF_EXTS:
+        raise ValueError(
+            f"Формат «{path.suffix}» не поддерживается. Доступны: "
+            + ", ".join(sorted(DOCS_PDF_EXTS)))
+    doc = fitz.open(path)
+    try:
+        pdf_bytes = doc.convert_to_pdf()
+    finally:
+        doc.close()
+    out = Path(out_path) if out_path else path.with_suffix(".pdf")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    if out.exists() and out.resolve() == path.resolve():
+        out = path.with_name(f"{path.stem}_converted.pdf")
+    pdf_doc = fitz.open(stream=pdf_bytes, filetype="pdf")
+    try:
+        pdf_doc.save(out, garbage=4, deflate=True)
+    finally:
+        pdf_doc.close()
+    log.info("Документ %s -> PDF (%d страниц) -> %s",
+             path.name, fitz.open(out).page_count, out)
+    return out
+
+# ============================================================ АНИМАЦИИ =======
+#
+# Спринт 5 (0.3.0): обратное направление к «видео в GIF» (FFmpeg) — набор
+# картинок собирается в GIF или анимированный WEBP силами встроенного
+# Pillow, без докачки движка вовсе. Порядок кадров = порядок списка.
+
+ANIMATION_FORMATS = {"gif": "GIF", "webp": "WEBP"}
+
+
+def images_to_animation(sources: Sequence[PathLike], out_path: PathLike,
+                        fmt: str = "gif", fps: int = 8,
+                        quality: int = 85) -> Path:
+    """
+    Картинки (PNG/JPG/WEBP/HEIC/AVIF/...) -> GIF или анимированный WEBP.
+
+    fps      — кадров в секунду (длительность кадра = 1000 / fps мс);
+    quality  — 1..100: для WEBP это качество кадра, GIF — всегда 256 цветов.
+
+    Кадры приводятся к размеру первого (все кадры анимации должны быть
+    одного размера — иначе Pillow растянет их по первому кадру).
+    """
+    fmt = str(fmt).lower().strip(".")
+    if fmt not in ANIMATION_FORMATS:
+        raise ValueError(f"Формат анимации {fmt} не поддерживается "
+                         f"(доступны: {', '.join(ANIMATION_FORMATS)})")
+    paths = [Path(s) for s in sources]
+    if len(paths) < 2:
+        raise ValueError("Для анимации нужно минимум две картинки")
+    duration_ms = max(20, round(1000 / max(1, min(60, int(fps)))))
+    out = Path(out_path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+
+    frames: List[Image.Image] = []
+    base_size: Optional[Tuple[int, int]] = None
+    for src in paths:
+        img = _load_image(src)
+        if base_size is None:
+            base_size = img.size
+        elif img.size != base_size:
+            img = img.resize(base_size, Image.LANCZOS)
+        frames.append(img)
+
+    first, rest = frames[0], frames[1:]
+    save_format = ANIMATION_FORMATS[fmt]
+    if fmt == "gif":
+        # GIF: палитра 256 цветов; кадры конвертируем в P с дизерингом
+        palette_frames = [f.convert("P", palette=Image.ADAPTIVE) for f in frames]
+        first, rest = palette_frames[0], palette_frames[1:]
+        first.save(out, format=save_format, save_all=True,
+                   append_images=rest, duration=duration_ms, loop=0,
+                   optimize=True, disposal=2)
+    else:
+        first.save(out, format=save_format, save_all=True,
+                   append_images=rest, duration=duration_ms, loop=0,
+                   quality=max(1, min(100, int(quality))), method=6)
+    log.info("Анимация %s: %d кадров, %d fps -> %s",
+             fmt.upper(), len(frames), fps, out)
+    return out
+
+# ============================================================== ТАБЛИЦЫ ======
+#
+# Спринт 5 (0.3.0): табличная ниша через openpyxl (MIT, чистый Python).
+# XLSX -> CSV (выбор листа) / JSON (лист как массив объектов по строке
+# заголовков); CSV/JSON -> XLSX с автошириной колонок по содержимому.
+
+TABLE_INPUT_EXTS = {".xlsx", ".csv", ".tsv", ".json"}
+TABLE_OUTPUT_FORMATS = {"csv", "tsv", "json", "xlsx"}
+
+
+def _table_cells(value) -> str:
+    """Строковое представление ячейки: даты и числа — без python-кавычек."""
+    if value is None:
+        return ""
+    if hasattr(value, "strftime"):
+        return value.isoformat(sep=" ", timespec="seconds") \
+            if hasattr(value, "hour") else value.isoformat()
+    return str(value)
+
+
+def convert_table(src: PathLike, target: str = "csv",
+                  out_path: Optional[PathLike] = None,
+                  sheet: int = 1) -> Dict[str, object]:
+    """
+    Конвертация таблиц: XLSX -> CSV/TSV/JSON, CSV/TSV/JSON -> XLSX,
+    CSV <-> TSV (перекладка с другим разделителем).
+
+    sheet — номер листа XLSX (1-базный) для направлений XLSX -> ...;
+    для остальных входов игнорируется. Разделитель CSV/TSV определяется
+    по первой строке файла (учитываются ; , и табуляция — экспорт Excel
+    из русской локали использует точку с запятой).
+
+    Возвращает {'path', 'rows', 'cols'} — размер полученной таблицы.
+    """
+    target = str(target).lower().strip(".")
+    if target not in TABLE_OUTPUT_FORMATS:
+        raise ValueError(f"Целевой формат {target} не поддерживается. "
+                         f"Доступны: {', '.join(sorted(TABLE_OUTPUT_FORMATS))}")
+    path = Path(src)
+    if not path.is_file():
+        raise FileNotFoundError(f"Файл не найден: {path}")
+    ext = path.suffix.lower()
+
+    if ext == ".xlsx" and target in {"csv", "tsv", "json"}:
+        from openpyxl import load_workbook
+        wb = load_workbook(path, read_only=True, data_only=True)
+        try:
+            if not (1 <= int(sheet) <= len(wb.sheetnames)):
+                raise ValueError(f"Лист {sheet} не найден "
+                                 f"(в книге {len(wb.sheetnames)} лист(ов))")
+            ws = wb[wb.sheetnames[int(sheet) - 1]]
+            # values_only=True: в read_only-режиме str(ячейка) даёт repr,
+            # нужны сами значения
+            rows = [[_table_cells(c) for c in row]
+                    for row in ws.iter_rows(values_only=True)]
+        finally:
+            wb.close()
+        # обрезаем пустые хвостовые колонки
+        width = max((len(r) for r in rows if r), default=0)
+        rows = [r + [""] * (width - len(r)) if r else [] for r in rows]
+        out = Path(out_path) if out_path else path.with_suffix(f".{target}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        if target in {"csv", "tsv"}:
+            import csv as _csv
+            with open(out, "w", newline="", encoding="utf-8-sig") as fh:
+                writer = _csv.writer(fh, delimiter="\t" if target == "tsv" else ",")
+                writer.writerows(rows)
+        else:
+            keys = rows[0] if rows else []
+            objects = []
+            for row in rows[1:]:
+                objects.append({k: v for k, v in zip(keys, row) if k})
+            out.write_text(json.dumps(objects, ensure_ascii=False, indent=2),
+                           encoding="utf-8")
+        log.info("Таблица %s (лист %d) -> %s: %d строк",
+                 path.name, sheet, out, len(rows))
+        return {"path": str(out), "rows": len(rows), "cols": width}
+
+    if ext in {".csv", ".tsv"} and target in {"csv", "tsv"}:
+        # CSV <-> TSV: тот же лист, другой разделитель (и нормализация BOM)
+        records = _read_tabular_records(path)
+        import csv as _csv
+        out = Path(out_path) if out_path else path.with_suffix(f".{target}")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with open(out, "w", newline="", encoding="utf-8-sig") as fh:
+            writer = _csv.writer(fh, delimiter="\t" if target == "tsv" else ",")
+            if records["keys"]:
+                writer.writerow(records["keys"])
+            writer.writerows(records["rows"])
+        rows_total = len(records["rows"]) + (1 if records["keys"] else 0)
+        log.info("Таблица %s -> %s: %d строк", path.name, target, rows_total)
+        return {"path": str(out), "rows": rows_total,
+                "cols": len(records["keys"]) if records["keys"] else
+                        (len(records["rows"][0]) if records["rows"] else 0)}
+
+    if ext in {".csv", ".tsv", ".json"} and target == "xlsx":
+        records = _read_tabular_records(path)
+        from openpyxl import Workbook
+        wb = Workbook()
+        ws = wb.active
+        ws.title = "Data"
+        keys = records["keys"]
+        if keys:
+            ws.append(keys)
+        for row in records["rows"]:
+            ws.append([_coerce_cell(c) for c in row])
+        _autofit_columns(ws)
+        out = Path(out_path) if out_path else path.with_suffix(".xlsx")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        wb.save(out)
+        log.info("Таблица %s -> XLSX: %d строк", path.name, len(records["rows"]))
+        return {"path": str(out), "rows": len(records["rows"]),
+                "cols": len(keys) if keys else (len(records["rows"][0]) if records["rows"] else 0)}
+
+    raise ValueError(
+        f"Направление {ext or '?'} -> {target} не поддерживается: "
+        "XLSX конвертируется в CSV/JSON, CSV/TSV/JSON — в XLSX")
+
+
+def _detect_delimiter(sample: str) -> str:
+    """Разделитель CSV/TSV по первой строке: ; , или табуляция — кто чаще."""
+    counts = {";": sample.count(";"), "\t": sample.count("\t"),
+              ",": sample.count(",")}
+    best = max(counts, key=counts.get)
+    return best if counts[best] else ","
+
+
+def _coerce_cell(value):
+    """
+    Приведение строковой ячейки к числу при записи XLSX: целые — без
+    ведущих нулей, дробные — с точкой или запятой. Всё остальное остаётся
+    текстом (коды «007», артикулы и т.п. не ломаются).
+    """
+    if not isinstance(value, str):
+        return value
+    text = value.strip()
+    if not text:
+        return ""
+    if text.lstrip("+-").isdigit():
+        if str(int(text)) == text:               # без ведущих нулей
+            return int(text)
+        return value
+    if "." in text or "," in text:
+        try:
+            return float(text.replace(",", "."))
+        except ValueError:
+            return value
+    return value
+
+
+def _read_tabular_records(path: Path) -> Dict[str, object]:
+    """Читает CSV/TSV/JSON в {keys, rows}; JSON ждёт массив объектов или массивов."""
+    import csv as _csv
+    if path.suffix.lower() == ".json":
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            data = [data]
+        if not isinstance(data, list) or not data:
+            raise ValueError("JSON должен содержать непустой массив объектов "
+                             "или массивов")
+        if all(isinstance(item, dict) for item in data):
+            keys: List[str] = []
+            for item in data:
+                for k in item:
+                    if k not in keys:
+                        keys.append(k)
+            rows = [[_table_cells(item.get(k)) for k in keys] for item in data]
+            return {"keys": keys, "rows": rows}
+        if all(isinstance(item, (list, tuple)) for item in data):
+            return {"keys": [], "rows": [[_table_cells(c) for c in item]
+                                         for item in data]}
+        raise ValueError("JSON должен быть массивом объектов или массивов")
+    # файл может быть записан с BOM (utf-8-sig) — читаем с автоматическим снятием
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        first_line = fh.readline()
+        delimiter = _detect_delimiter(first_line)
+        fh.seek(0)
+        rows = [row for row in _csv.reader(fh, delimiter=delimiter) if row]
+    if not rows:
+        raise ValueError("Файл таблицы пуст")
+    return {"keys": rows[0], "rows": rows[1:]}
+
+
+def _autofit_columns(ws) -> None:
+    """Автоширина колонок XLSX по максимальной длине содержимого."""
+    widths: Dict[int, int] = {}
+    for row in ws.iter_rows():
+        for cell in row:
+            length = max(len(line) for line in str(cell.value or "").split("\n"))
+            col = cell.column if isinstance(cell.column, int) else 1
+            widths[col] = max(widths.get(col, 8), min(60, length + 2))
+    for col, width in widths.items():
+        ws.column_dimensions[ws.cell(row=1, column=col).column_letter].width = width
+
+# ============================================================= СУБТИТРЫ ======
+#
+# Спринт 5 (0.3.0): конвертация форматов субтитров силами стандартной
+# библиотеки — форматы текстовые, с таймкодами. SRT <-> VTT <-> SBV
+# через внутреннее представление (старт, конец, текст реплики).
+
+SUBTITLE_EXTS = {".srt", ".vtt", ".sbv"}
+SUBTITLE_OUTPUT_FORMATS = {"srt", "vtt", "sbv"}
+
+
+class SubtitleError(ValueError):
+    """Файл субтитров не удалось разобрать."""
+
+
+def _parse_ts(value: str, decimal_sep: str = ",") -> float:
+    """'00:01:02,500' / '00:01:02.500' / '0:01:02.5' -> секунды."""
+    value = value.strip().replace(decimal_sep, ".")
+    parts = value.split(":")
+    if len(parts) == 3:
+        hh, mm, ss = parts
+        return int(hh) * 3600 + int(mm) * 60 + float(ss)
+    if len(parts) == 2:
+        mm, ss = parts
+        return int(mm) * 60 + float(ss)
+    return float(value)
+
+
+def _fmt_ts(seconds: float, decimal_sep: str = ",") -> str:
+    """Секунды -> 'HH:MM:SS,mmm' (SRT/SBV) или 'HH:MM:SS.mmm' (VTT)."""
+    seconds = max(0.0, float(seconds))
+    total_ms = round(seconds * 1000)
+    hh, rem = divmod(total_ms, 3_600_000)
+    mm, rem = divmod(rem, 60_000)
+    ss, ms = divmod(rem, 1000)
+    return f"{hh:02d}:{mm:02d}:{ss:02d}{decimal_sep}{ms:03d}"
+
+
+def _parse_subtitles(text: str, ext: str) -> List[Tuple[float, float, str]]:
+    """
+    Разбор файла субтитров в список (start_sec, end_sec, text).
+    Форматы: SRT (номер + 'А --> B' через запятую), VTT (WEBVTT-заголовок,
+    точки в таймкодах), SBV ('A,B' в одной строке — формат YouTube).
+    """
+    ext = ext.lower().lstrip(".")
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    cues: List[Tuple[float, float, str]] = []
+
+    def add_cue(start: str, end: str, body: List[str]) -> None:
+        body_text = "\n".join(body).strip("\n")
+        if body_text.strip():
+            cues.append((_parse_ts(start), _parse_ts(end), body_text))
+
+    if ext == "sbv":
+        i = 0
+        while i < len(lines):
+            line = lines[i].strip()
+            if "," in line and ":" in line:
+                start, _, end = line.partition(",")
+                body: List[str] = []
+                for j in range(i + 1, len(lines)):
+                    if not lines[j].strip():
+                        break
+                    body.append(lines[j])
+                add_cue(start, end, body)
+                i += len(body) + 1
+            else:
+                i += 1
+        return cues
+
+    i = 0
+    while i < len(lines):
+        line = lines[i].strip()
+        if "-->" in line:
+            start, _, end = line.partition("-->")
+            end = end.split()[0] if end.split() else end   # VTT: ' --> B align:..'
+            body = []
+            for j in range(i + 1, len(lines)):
+                if not lines[j].strip():
+                    break
+                body.append(lines[j])
+            add_cue(start, end, body)
+            i += len(body) + 1
+        else:
+            i += 1
+    if not cues:
+        raise SubtitleError(
+            "Не найдено ни одной реплики — проверьте, что файл содержит "
+            "таймкоды SRT/VTT/SBV")
+    return sorted(cues, key=lambda c: c[0])
+
+
+def _serialize_subtitles(cues: List[Tuple[float, float, str]], ext: str) -> str:
+    ext = ext.lower().lstrip(".")
+    blocks: List[str] = []
+    if ext == "vtt":
+        blocks.append("WEBVTT")
+    for n, (start, end, text) in enumerate(cues, start=1):
+        if ext == "srt":
+            blocks.append(str(n))
+            blocks.append(f"{_fmt_ts(start)} --> {_fmt_ts(end)}")
+        elif ext == "vtt":
+            blocks.append(f"{_fmt_ts(start, '.')} --> {_fmt_ts(end, '.')}")
+        else:                                            # sbv: 'A,B' в одной строке,
+            blocks.append(f"{_fmt_ts(start, '.')},{_fmt_ts(end, '.')}")  # десятичная часть — точка
+        blocks.append(text)
+        blocks.append("")
+    return "\n".join(blocks).rstrip() + "\n"
+
+
+def convert_subtitle(src: PathLike, target: str = "vtt",
+                     out_path: Optional[PathLike] = None) -> Path:
+    """
+    Конвертация субтитров: SRT -> VTT (веб-плееры), VTT -> SRT, SRT/VTT ->
+    SBV (формат YouTube) и обратные направления. Таймкоды сохраняются
+    с точностью до миллисекунды, нумерация реплик пересчитывается.
+    """
+    target = str(target).lower().strip(".")
+    if target not in SUBTITLE_OUTPUT_FORMATS:
+        raise ValueError(f"Целевой формат {target} не поддерживается. "
+                         f"Доступны: {', '.join(sorted(SUBTITLE_OUTPUT_FORMATS))}")
+    path = Path(src)
+    if not path.is_file():
+        raise FileNotFoundError(f"Файл не найден: {path}")
+    if path.suffix.lower() not in SUBTITLE_EXTS:
+        raise ValueError(f"«{path.suffix}» не похож на файл субтитров "
+                         f"(поддерживаются: {', '.join(sorted(SUBTITLE_EXTS))})")
+    cues = _parse_subtitles(path.read_text(encoding="utf-8-sig"), path.suffix)
+    out = Path(out_path) if out_path else path.with_suffix(f".{target}")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(_serialize_subtitles(cues, target), encoding="utf-8")
+    log.info("Субтитры %s -> %s: %d реплик", path.name, target, len(cues))
     return out

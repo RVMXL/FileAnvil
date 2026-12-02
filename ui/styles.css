@@ -335,6 +335,10 @@ main {
 .opt.check { flex-direction: row; align-items: center; gap: 10px; }
 .opt input[type="checkbox"] { width: 17px; height: 17px; accent-color: var(--accent); }
 
+/* выбор файла внутри формы (музыка для слайд-шоу) */
+.opt .filepick-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.opt .filepick-row .hint { font-size: 12px; }
+
 .run-row { display: flex; gap: 10px; align-items: center; margin: 4px 0 16px; flex-wrap: wrap; }
 
 /* --------------------------------- кнопки --------------------------------- */

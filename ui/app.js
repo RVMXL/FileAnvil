@@ -17,7 +17,7 @@ const I18N = {
   ru: {
     "modulesPill": "Модули",
     "heroTitle": "Перетащите файлы сюда",
-    "heroSub": "Мы предложим подходящие инструменты: PDF, изображения, OCR, видео и документы. Всё работает локально — файлы не покидают компьютер.",
+    "heroSub": "Мы предложим подходящие инструменты: PDF, изображения, OCR, видео и аудио, документы, книги, таблицы и субтитры. Всё работает локально — файлы не покидают компьютер.",
     "browse": "Выбрать файлы",
     "suggestTitle": "Что сделать с файлами:",
     "back": "На главную",
@@ -40,7 +40,7 @@ const I18N = {
     "cancelNotSupported": "Эта операция не поддерживает отмену",
     "mockBadge": "Демо-режим: без Python-бэкенда",
     "mockPicked": "В демо-режиме добавлен пример: {name}",
-    "cat": { "pdf": "PDF", "images": "Изображения", "ocr": "OCR — распознавание текста", "media": "Видео и аудио (FFmpeg)", "docs": "Документы (Pandoc)" },
+    "cat": { "pdf": "PDF", "images": "Изображения", "ocr": "OCR — распознавание текста", "media": "Видео и аудио (FFmpeg)", "docs": "Документы (Pandoc)", "books": "Книги и документы в PDF", "tables": "Таблицы (openpyxl)", "subs": "Субтитры" },
     "needModule": "нужен модуль",
     "moduleModalTitle": "Нужен модуль",
     "installNow": "Скачать автоматически",
@@ -74,12 +74,20 @@ const I18N = {
       "pdf-from-images": { "t": "Картинки в PDF", "d": "Собрать изображения в один PDF-документ" },
       "pdf-protect": { "t": "Защитить PDF", "d": "Установить пароль (AES-256)" },
       "pdf-unprotect": { "t": "Снять пароль", "d": "Расшифровать PDF, если пароль известен" },
-      "img-convert": { "t": "Конвертация картинок", "d": "PNG, JPG, WEBP, BMP, ICO, TIFF, GIF (+SVG на вход)" },
+      "img-convert": { "t": "Конвертация картинок", "d": "PNG, JPG, WEBP, BMP, ICO, TIFF, GIF, HEIC, AVIF (+SVG на вход)" },
       "img-resize": { "t": "Ресайз картинок", "d": "По ширине, высоте или проценту без искажений" },
       "img-compress": { "t": "Сжать фото", "d": "WEBP с понижением качества и ограничением стороны" },
+      "img-to-animation": { "t": "Картинки в GIF/WebP", "d": "Анимация из набора кадров с настраиваемым темпом" },
       "ocr-recognize": { "t": "OCR: скан в текст", "d": "Русский и английский: TXT, DOCX или searchable PDF" },
       "media-convert": { "t": "Конвертер видео/аудио", "d": "MP4, MKV, WEBM, GIF, MP3, M4A, WAV, OGG, FLAC" },
-      "doc-convert": { "t": "Конвертер документов", "d": "MD, DOCX, HTML, EPUB, TXT, RTF, ODT через Pandoc" }
+      "media-trim": { "t": "Обрезать видео/аудио", "d": "Вырезать фрагмент: секунды или 00:01:30" },
+      "media-normalize": { "t": "Нормализовать громкость", "d": "EBU R128 (loudnorm): видео без перекодирования" },
+      "media-frames": { "t": "Кадры из видео", "d": "Один кадр по метке или серия кадров с частотой fps" },
+      "media-slideshow": { "t": "Слайд-шоу в MP4", "d": "Картинки и музыка в ролик с длительностью слайда" },
+      "doc-convert": { "t": "Конвертер документов", "d": "MD, DOCX, HTML, EPUB, TXT, RTF, ODT, LaTeX, RST, MediaWiki — и PDF (typst)" },
+      "docs-to-pdf": { "t": "Книги в PDF", "d": "EPUB, XPS, FB2, CBZ и SVG в PDF тем же движком" },
+      "table-convert": { "t": "Конвертер таблиц", "d": "XLSX ↔ CSV/TSV/JSON: выбор листа, автоширина колонок" },
+      "subtitle-convert": { "t": "Конвертер субтитров", "d": "SRT, VTT и SBV (YouTube) в любом направлении" }
     },
     "opt": {
       "mode": "Режим",
@@ -110,6 +118,7 @@ const I18N = {
       "quality": "Качество",
       "fps": "Частота кадров GIF",
       "width": "Ширина, px",
+      "height": "Высота, px",
       "widthHint": "0 — как в исходном файле",
       "maxSide": "Макс. сторона, px",
       "maxSideHint": "0 — без ограничения",
@@ -120,7 +129,21 @@ const I18N = {
       "modePercent": "В процентах",
       "modeWidth": "По ширине",
       "modeHeight": "По высоте",
-      "modeBoth": "Ширина и высота"
+      "modeBoth": "Ширина и высота",
+      "animFps": "Кадров в секунду",
+      "start": "Начало",
+      "end": "Конец",
+      "timeHint": "Секунды или 00:01:30",
+      "at": "Метка времени",
+      "frameSingle": "Один кадр",
+      "frameSequence": "Серия кадров",
+      "seqFps": "Кадров в секунду",
+      "videoFps": "Частота кадров видео",
+      "slideDuration": "Длительность слайда, с",
+      "audio": "Музыка (необязательно)",
+      "pickAudio": "Выбрать музыку…",
+      "sheet": "Номер листа",
+      "sheetHint": "Какой лист XLSX конвертировать (первый — 1)"
     },
     "errTitle": "Ошибка"
   },
@@ -128,7 +151,7 @@ const I18N = {
   en: {
     "modulesPill": "Modules",
     "heroTitle": "Drop your files here",
-    "heroSub": "We will suggest the right tools: PDF, images, OCR, video and documents. Everything runs locally — your files never leave the computer.",
+    "heroSub": "We will suggest the right tools: PDF, images, OCR, video and audio, documents, books, tables and subtitles. Everything runs locally — your files never leave the computer.",
     "browse": "Choose files",
     "suggestTitle": "What to do with these files:",
     "back": "Home",
@@ -151,7 +174,7 @@ const I18N = {
     "cancelNotSupported": "This operation cannot be canceled",
     "mockBadge": "Demo mode: no Python backend",
     "mockPicked": "Demo sample added: {name}",
-    "cat": { "pdf": "PDF", "images": "Images", "ocr": "OCR — text recognition", "media": "Video & audio (FFmpeg)", "docs": "Documents (Pandoc)" },
+    "cat": { "pdf": "PDF", "images": "Images", "ocr": "OCR — text recognition", "media": "Video & audio (FFmpeg)", "docs": "Documents (Pandoc)", "books": "Books & documents to PDF", "tables": "Tables (openpyxl)", "subs": "Subtitles" },
     "needModule": "module required",
     "moduleModalTitle": "Module required",
     "installNow": "Download automatically",
@@ -185,12 +208,20 @@ const I18N = {
       "pdf-from-images": { "t": "Images to PDF", "d": "Bundle images into a single PDF document" },
       "pdf-protect": { "t": "Protect PDF", "d": "Set a password (AES-256)" },
       "pdf-unprotect": { "t": "Remove password", "d": "Decrypt a PDF if the password is known" },
-      "img-convert": { "t": "Convert images", "d": "PNG, JPG, WEBP, BMP, ICO, TIFF, GIF (+SVG input)" },
+      "img-convert": { "t": "Convert images", "d": "PNG, JPG, WEBP, BMP, ICO, TIFF, GIF, HEIC, AVIF (+SVG input)" },
       "img-resize": { "t": "Resize images", "d": "By width, height or percent without distortion" },
       "img-compress": { "t": "Compress photos", "d": "WEBP with lower quality and side limit" },
+      "img-to-animation": { "t": "Images to GIF/WebP", "d": "Animation from a set of frames with adjustable pace" },
       "ocr-recognize": { "t": "OCR: scan to text", "d": "Russian and English: TXT, DOCX or searchable PDF" },
       "media-convert": { "t": "Video/audio converter", "d": "MP4, MKV, WEBM, GIF, MP3, M4A, WAV, OGG, FLAC" },
-      "doc-convert": { "t": "Document converter", "d": "MD, DOCX, HTML, EPUB, TXT, RTF, ODT via Pandoc" }
+      "media-trim": { "t": "Trim video/audio", "d": "Cut a fragment: seconds or 00:01:30" },
+      "media-normalize": { "t": "Normalize volume", "d": "EBU R128 (loudnorm): video is copied without re-encoding" },
+      "media-frames": { "t": "Frames from video", "d": "One frame by timestamp or a series at a given fps" },
+      "media-slideshow": { "t": "Slideshow to MP4", "d": "Images and music into a video with per-slide duration" },
+      "doc-convert": { "t": "Document converter", "d": "MD, DOCX, HTML, EPUB, TXT, RTF, ODT, LaTeX, RST, MediaWiki — and PDF (typst)" },
+      "docs-to-pdf": { "t": "Books to PDF", "d": "EPUB, XPS, FB2, CBZ and SVG converted to PDF by the same engine" },
+      "table-convert": { "t": "Table converter", "d": "XLSX ↔ CSV/TSV/JSON: sheet picker, auto column width" },
+      "subtitle-convert": { "t": "Subtitle converter", "d": "SRT, VTT and SBV (YouTube) in any direction" }
     },
     "opt": {
       "mode": "Mode",
@@ -221,6 +252,7 @@ const I18N = {
       "quality": "Quality",
       "fps": "GIF frame rate",
       "width": "Width, px",
+      "height": "Height, px",
       "widthHint": "0 — same as the source file",
       "maxSide": "Max side, px",
       "maxSideHint": "0 — no limit",
@@ -231,7 +263,21 @@ const I18N = {
       "modePercent": "By percent",
       "modeWidth": "By width",
       "modeHeight": "By height",
-      "modeBoth": "Width and height"
+      "modeBoth": "Width and height",
+      "animFps": "Frames per second",
+      "start": "Start",
+      "end": "End",
+      "timeHint": "Seconds or 00:01:30",
+      "at": "Timestamp",
+      "frameSingle": "Single frame",
+      "frameSequence": "Frame sequence",
+      "seqFps": "Frames per second",
+      "videoFps": "Video frame rate",
+      "slideDuration": "Slide duration, s",
+      "audio": "Music (optional)",
+      "pickAudio": "Choose audio…",
+      "sheet": "Sheet number",
+      "sheetHint": "Which XLSX sheet to convert (first is 1)"
     },
     "errTitle": "Error"
   }
@@ -252,9 +298,17 @@ const ICONS = {
   "img-convert": '<rect x="3" y="4" width="12" height="9" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="6.8" cy="7.4" r="1.3" fill="currentColor"/><path d="m4.5 11 2.6-2.6 2.2 2.2 1.6-1.6 2.1 2" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M14 16h7m0 0-2.5-2.5M21 16l-2.5 2.5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>',
   "img-resize": '<path d="M3 9V3h6M21 15v6h-6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/><rect x="7" y="7" width="10" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.7"/>',
   "img-compress": '<circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.5v5m0 0 2-2m-2 2-2-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><path d="M9 15.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  "img-to-animation": '<rect x="3" y="7" width="7" height="9" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="14" y="7" width="7" height="9" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="m10 11.5 3.5-2.5v5z" fill="currentColor"/><path d="M5.5 3.5h13M5.5 19.5h13" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
   "ocr-recognize": '<path d="M4 7V4h3M20 7V4h-3M4 17v3h3M20 17v3h-3" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M7 9.5h10M7 12h10M7 14.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
   "media-convert": '<rect x="3" y="5" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m10 8.5 5 3-5 3z" fill="currentColor"/><path d="M8 20.5h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
-  "doc-convert": '<path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 3v4h4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9 12h6M9 15.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>'
+  "media-trim": '<path d="M6 3v6a3 3 0 0 0 3 3h6a3 3 0 0 1 3 3v6" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M6 3v2m0 0H4m2 0h2M18 21v-2m0 0h-2m2 0h2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><path d="M12 9v2" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>',
+  "media-normalize": '<path d="M4 10v4h3l4 4V6l-4 4z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M14.5 9.5a4 4 0 0 1 0 5m2.5-8a8 8 0 0 1 0 11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  "media-frames": '<rect x="3" y="5" width="18" height="12" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m10 8.5 5 3-5 3z" fill="currentColor"/><circle cx="19.5" cy="19.5" r="2.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M19.5 18.2v1.4l1 .6" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/>',
+  "media-slideshow": '<rect x="3" y="4" width="18" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m7 13 3.5-4 2.6 3 1.8-2.2L17 13z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/><path d="M7 20.5h10m-8-13h2m2 0h2m2 0h2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>',
+  "doc-convert": '<path d="M6 3h8l4 4v14H6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="M14 3v4h4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M9 12h6M9 15.5h6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  "docs-to-pdf": '<path d="M5 4.5A1.5 1.5 0 0 1 6.5 3H13l4.5 4.5V14H5z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M13 3v4.5h4.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M13.5 21h8v-7h-8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M15 16.2h4M15 18.4h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M5 17h5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+  "table-convert": '<rect x="3" y="4" width="18" height="16" rx="1.8" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M3 9.5h18M3 15h18M9 4v16M15 4v16" fill="none" stroke="currentColor" stroke-width="1.4"/>',
+  "subtitle-convert": '<rect x="3" y="5" width="18" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M6 14.5h5M13.5 14.5h4.5M6 11h8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>'
 };
 
 function svgIcon(id, cls) {
@@ -309,6 +363,12 @@ const TOOLS = {
   "img-compress":     { cat: "images", accept: "images", multiple: true, minFiles: 1, inputs: [
     { key: "quality", type: "range", label: "opt.quality", def: 72, min: 1, max: 100 },
     { key: "max_side", type: "number", label: "opt.maxSide", hint: "opt.maxSideHint", def: 2000 }] },
+  "img-to-animation": { cat: "images", accept: "images", multiple: true, minFiles: 2, inputs: [
+    { key: "fmt", type: "select", label: "opt.fmt", def: "gif", options: [
+      { v: "gif", l: "GIF" }, { v: "webp", l: "WEBP" }] },
+    { key: "fps", type: "number", label: "opt.animFps", def: 8, min: 1, max: 60 },
+    { key: "quality", type: "range", label: "opt.quality", def: 85, min: 1, max: 100,
+      showIf: { fmt: "webp" } }] },
   "ocr-recognize":    { cat: "ocr",    accept: "ocr",    multiple: false, needs: "ocr_cyrillic",
                       needsNote: "ru", inputs: [
     { key: "lang", type: "select", label: "opt.lang", def: "ru+en", options: [
@@ -326,13 +386,45 @@ const TOOLS = {
     { key: "fps", type: "number", label: "opt.fps", def: 12, min: 1, max: 60, showIf: { target: "gif" } },
     { key: "width", type: "number", label: "opt.width", hint: "opt.widthHint", def: 480,
       showIf: { target: ["mp4", "mkv", "webm", "gif"] } }] },
+  "media-trim":       { cat: "media",  accept: "media",  multiple: false, needs: "ffmpeg", cancelable: true, inputs: [
+    { key: "start", type: "text", label: "opt.start", hint: "opt.timeHint", placeholder: "0:00" },
+    { key: "end", type: "text", label: "opt.end", hint: "opt.timeHint", placeholder: "0:30" },
+    { key: "quality", type: "range", label: "opt.quality", def: 7, min: 1, max: 10 }] },
+  "media-normalize":  { cat: "media",  accept: "media",  multiple: false, needs: "ffmpeg", cancelable: true, inputs: [] },
+  "media-frames":     { cat: "media",  accept: "media",  multiple: false, needs: "ffmpeg", cancelable: true, inputs: [
+    { key: "mode", type: "select", label: "opt.mode", def: "single", options: [
+      { v: "single", l: "opt.frameSingle" }, { v: "sequence", l: "opt.frameSequence" }] },
+    { key: "at", type: "text", label: "opt.at", hint: "opt.timeHint", placeholder: "0:05",
+      showIf: { mode: "single" } },
+    { key: "fps", type: "number", label: "opt.seqFps", def: 1, min: 1, max: 60,
+      showIf: { mode: "sequence" } },
+    { key: "fmt", type: "select", label: "opt.fmt", def: "png", options: [
+      { v: "png", l: "PNG" }, { v: "jpg", l: "JPG" }] }] },
+  "media-slideshow":  { cat: "media",  accept: "images", multiple: true, minFiles: 1,
+                      needs: "ffmpeg", cancelable: true, inputs: [
+    { key: "duration", type: "number", label: "opt.slideDuration", def: 3, min: 1, max: 60 },
+    { key: "fps", type: "number", label: "opt.videoFps", def: 30, min: 1, max: 60 },
+    { key: "width", type: "number", label: "opt.width", def: 1920, min: 256, max: 3840 },
+    { key: "quality", type: "range", label: "opt.quality", def: 7, min: 1, max: 10 },
+    { key: "audio", type: "filepick", label: "opt.audio", full: true }] },
   "doc-convert":      { cat: "docs",   accept: "docs",   multiple: false, needs: "pandoc", cancelable: true, inputs: [
     { key: "target", type: "select", label: "opt.target", def: "docx", options: [
       { v: "docx", l: "DOCX" }, { v: "html", l: "HTML" }, { v: "md", l: "Markdown" }, { v: "epub", l: "EPUB" },
-      { v: "txt", l: "TXT" }, { v: "rtf", l: "RTF" }, { v: "odt", l: "ODT" }] }] }
+      { v: "txt", l: "TXT" }, { v: "rtf", l: "RTF" }, { v: "odt", l: "ODT" },
+      { v: "latex", l: "LaTeX" }, { v: "rst", l: "reStructuredText" }, { v: "mediawiki", l: "MediaWiki" },
+      { v: "pdf", l: "PDF (typst)" }] }] },
+  "docs-to-pdf":      { cat: "books",  accept: "books",  multiple: true, minFiles: 1, inputs: [] },
+  "table-convert":    { cat: "tables", accept: "tables", multiple: false, inputs: [
+    { key: "target", type: "select", label: "opt.target", def: "csv", options: [
+      { v: "csv", l: "CSV" }, { v: "tsv", l: "TSV" }, { v: "json", l: "JSON" }, { v: "xlsx", l: "XLSX" }] },
+    { key: "sheet", type: "number", label: "opt.sheet", hint: "opt.sheetHint", def: 1, min: 1,
+      showIf: { target: ["csv", "tsv", "json"] } }] },
+  "subtitle-convert": { cat: "subs",   accept: "subs",   multiple: false, inputs: [
+    { key: "target", type: "select", label: "opt.target", def: "vtt", options: [
+      { v: "srt", l: "SRT" }, { v: "vtt", l: "WebVTT" }, { v: "sbv", l: "SBV (YouTube)" }] }] }
 };
 
-const CATEGORIES = ["pdf", "images", "ocr", "media", "docs"];
+const CATEGORIES = ["pdf", "images", "books", "ocr", "media", "docs", "tables", "subs"];
 
 const NEED_BY_CAT = { media: "ffmpeg", docs: "pandoc", ocr: "ocr_cyrillic" };
 
@@ -344,11 +436,17 @@ let MOCK = false;               // true — браузерный демо-реж
 
 const FALLBACK_ACCEPT = {
   pdf: [".pdf"],
-  images: [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".ico", ".tif", ".tiff", ".gif", ".svg"],
+  images: [".png", ".jpg", ".jpeg", ".webp", ".bmp", ".ico", ".tif", ".tiff", ".gif", ".svg",
+           ".heic", ".heif", ".avif"],
   media: [".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".ts", ".m4v",
           ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".opus", ".wma"],
-  docs: [".md", ".markdown", ".docx", ".html", ".htm", ".epub", ".txt", ".odt", ".csv", ".tsv", ".json"],
-  ocr: [".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".ico", ".tif", ".tiff", ".gif", ".svg"],
+  docs: [".md", ".markdown", ".docx", ".html", ".htm", ".epub", ".txt", ".odt", ".csv", ".tsv", ".json",
+         ".tex", ".latex", ".rst", ".wiki", ".mediawiki"],
+  books: [".epub", ".xps", ".oxps", ".fb2", ".cbz", ".cbr", ".svg"],
+  tables: [".xlsx", ".csv", ".tsv", ".json"],
+  subs: [".srt", ".vtt", ".sbv"],
+  ocr: [".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp", ".ico", ".tif", ".tiff", ".gif", ".svg",
+        ".heic", ".heif", ".avif"],
   any: []
 };
 
@@ -365,7 +463,8 @@ const MockApi = {
     const titles = {
       ffmpeg: "FFmpeg (видео и аудио)",
       pandoc: "Pandoc (конвертер документов)",
-      ocr_cyrillic: "Языковой пакет OCR (русский + английский)"
+      ocr_cyrillic: "Языковой пакет OCR (русский + английский)",
+      typst: "typst (движок PDF для Pandoc)"
     };
     const mods = {};
     for (const key of Object.keys(titles)) {
@@ -381,7 +480,7 @@ const MockApi = {
 
   get_state() {
     return Promise.resolve({
-      app: { name: "FileAnvil", version: "0.1.0", sprint: 3 },
+      app: { name: "FileAnvil", version: "0.3.0", sprint: 5 },
       platform: "browser",
       settings: { theme: localStorage.getItem("fa-theme") || "light",
                   locale: localStorage.getItem("fa-locale") || "ru" },
@@ -427,6 +526,9 @@ const MockApi = {
       images: ["/mock/photo1.jpg", "/mock/photo2.png"],
       media: ["/mock/video.mp4"],
       docs: ["/mock/document.md"],
+      books: ["/mock/book.epub"],
+      tables: ["/mock/table.xlsx"],
+      subs: ["/mock/subs.srt"],
       ocr: ["/mock/scan.pdf"],
       any: ["/mock/report.pdf", "/mock/photo1.jpg", "/mock/video.mp4", "/mock/document.md"]
     };
@@ -574,6 +676,12 @@ function suggestFor(paths) {
   const img = has(acceptFor("images"));
   const media = has(acceptFor("media"));
   const docs = has(acceptFor("docs"));
+  const books = has(acceptFor("books"));
+  const tables = has(acceptFor("tables"));
+  const subs = has(acceptFor("subs"));
+  if (subs) out.unshift("subtitle-convert");
+  if (tables) out.unshift("table-convert");
+  if (books) out.unshift("docs-to-pdf");
   if (pdf) {
     if (paths.length >= 2) out.push("pdf-merge");
     out.push("pdf-split", "pdf-compress", "pdf-to-images", "pdf-protect", "ocr-recognize");
@@ -581,6 +689,7 @@ function suggestFor(paths) {
   if (img) {
     if (paths.length >= 2) out.unshift("pdf-from-images");
     out.unshift("img-convert", "img-compress", "ocr-recognize");
+    if (paths.length >= 2) out.push("img-to-animation");
   }
   if (media) out.unshift("media-convert");
   if (docs) out.unshift("doc-convert");
@@ -744,6 +853,7 @@ function renderOptions() {
     wrap.dataset.key = spec.key;
     if (spec.sub) wrap.dataset.sub = spec.sub;
     wrap.dataset.showIf = spec.showIf ? JSON.stringify(spec.showIf) : "";
+    if (spec.type) wrap.dataset.type = spec.type;
     const labelId = `opt-${spec.key}${spec.sub ? "-" + spec.sub : ""}`;
     let control = "";
     if (spec.type === "select") {
@@ -754,6 +864,9 @@ function renderOptions() {
         <span class="range-val">${spec.def}</span></div>`;
     } else if (spec.type === "checkbox") {
       control = `<input type="checkbox" id="${labelId}">`;
+    } else if (spec.type === "filepick") {
+      control = `<span class="filepick-row"><button type="button" class="btn ghost sm" id="${labelId}-btn">${t("opt.pickAudio")}</button>` +
+        `<span class="hint" id="${labelId}-name"></span></span><input type="hidden" id="${labelId}">`;
     } else if (spec.type === "number") {
       control = `<input type="number" id="${labelId}" ${spec.min != null ? `min="${spec.min}"` : ""} ${spec.max != null ? `max="${spec.max}"` : ""}
         value="${spec.def != null ? spec.def : ""}" ${spec.placeholder ? `placeholder="${spec.placeholder}"` : ""}>`;
@@ -773,6 +886,19 @@ function renderOptions() {
   host.querySelectorAll('input[type="range"]').forEach((r) => {
     const val = r.parentElement.querySelector(".range-val");
     r.addEventListener("input", () => { val.textContent = r.value; });
+  });
+  // выбор файла (музыка для слайд-шоу): путь в hidden input, имя рядом
+  host.querySelectorAll('.opt[data-type="filepick"]').forEach((opt) => {
+    const btn = opt.querySelector("button");
+    const input = opt.querySelector("input[type=hidden]");
+    const name = opt.querySelector(".hint");
+    btn.onclick = async () => {
+      const picked = await api.pick_files("media", false);
+      if (picked && picked.length) {
+        input.value = picked[0];
+        name.textContent = String(picked[0]).split(/[\\\\/]/).pop();
+      }
+    };
   });
   // условная видимость; присваивание onchange/oninput вместо addEventListener —
   // чтобы повторный renderOptions не накапливал дублирующиеся слушатели
@@ -807,6 +933,7 @@ function collectParams() {
     if (el.type === "number" || el.type === "text" || el.type === "password") {
       if (String(value).trim() === "") value = null;
     }
+    if (el.type === "hidden" && String(value).trim() === "") value = null;
     const key = opt.dataset.sub ? opt.dataset.key + "_" + opt.dataset.sub : opt.dataset.key;
     params[key] = value;
   });

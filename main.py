@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-main.py — точка входа FileAnvil (v0.2.0, Спринт 4: установщик, фикс запуска).
+main.py — точка входа FileAnvil (v0.3.0, Спринт 5: расширение конвертаций).
 
 Графический интерфейс (HTML/CSS/JS в ./ui, окно pywebview, мост bridge.Api):
 
@@ -10,7 +10,7 @@ main.py — точка входа FileAnvil (v0.2.0, Спринт 4: устан�
 поэтому консоль остаётся для тестировщиков и автоматизации:
 
     python main.py status                     — таблица статусов модулей
-    python main.py ensure ffmpeg|pandoc|ocr_cyrillic [--force]
+    python main.py ensure ffmpeg|pandoc|ocr_cyrillic|typst [--force]
                                               — докачка модуля с прогресс-баром
     python main.py demo                       — самопроверка ядра (PDF/изображения/OCR)
     python main.py smoke                      — безоконная проверка GUI-стека
@@ -19,13 +19,26 @@ main.py — точка входа FileAnvil (v0.2.0, Спринт 4: устан�
                                               — распознать скан/фото
     python main.py convert-media <файл> --to mp3|mp4|webm|gif|...
                                               — видео/аудио через FFmpeg
-    python main.py convert-doc <файл> --to docx|html|md|epub|...
-                                              — документы через Pandoc
+    python main.py convert-doc <файл> --to docx|html|md|epub|pdf|...
+                                              — документы через Pandoc (+typst)
+    python main.py docs-to-pdf <файл>         — EPUB/XPS/FB2/CBZ/SVG в PDF (ядро)
+    python main.py convert-table <файл> --to csv|tsv|json|xlsx [--sheet N]
+                                              — таблицы через openpyxl
+    python main.py convert-subs <файл> --to srt|vtt|sbv
+                                              — субтитры (stdlib)
+    python main.py trim <файл> --start 0:05 --end 0:30
+                                              — обрезка видео/аудио (FFmpeg)
+    python main.py normalize <файл>           — нормализация громкости (FFmpeg)
+    python main.py frames <файл> [--at 0:10 | --fps 2] [--fmt png|jpg]
+                                              — кадры из видео (FFmpeg)
+    python main.py slideshow <картинки...> [--audio музыка.mp3] [--duration 3]
+                                              — слайд-шоу в MP4 (FFmpeg)
     python main.py version                    — версия и текущий спринт
 """
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import os
 import sys
@@ -42,14 +55,22 @@ from app.cliRunner import (
     MEDIA_TARGETS,
     convert_document,
     convert_media,
+    extract_frames,
+    make_slideshow,
+    normalize_volume,
+    trim_media,
 )
 from app.core import (
     NeedsModuleError,
     compress_pdf,
     convert_image,
+    convert_subtitle,
+    convert_table,
     decrypt_pdf,
     delete_pages,
+    docs_to_pdf,
     extract_text_from_image_or_pdf,
+    images_to_animation,
     images_to_pdf,
     merge_pdfs,
     pdf_to_images,
@@ -101,7 +122,8 @@ def cmd_version(_args) -> int:
     print(f"{config.APP_NAME} {config.APP_VERSION} (Спринт {config.APP_SPRINT})")
     print("План версий: 0.0.1 -> Спринт 1, 0.0.2 -> Спринт 2, "
           "0.1.0 -> готовая программа (Спринт 3, GUI), "
-          "0.2.0 -> установщик и исправление запуска (Спринт 4).")
+          "0.2.0 -> установщик и исправление запуска (Спринт 4), "
+          "0.3.0 -> расширение конвертаций (Спринт 5).")
     return 0
 
 
@@ -259,6 +281,122 @@ def cmd_convert_doc(args, _retry: bool = False) -> int:
     return 0
 
 
+def cmd_docs_to_pdf(args) -> int:
+    try:
+        out = docs_to_pdf(args.file, out_path=args.out)
+    except ValueError as exc:
+        print(f"\n  Ошибка: {exc}")
+        return 1
+    print(f"\n  Готово: {out}")
+    print(f"  {out.stat().st_size / 1e6:.2f} МБ")
+    return 0
+
+
+def cmd_convert_table(args) -> int:
+    try:
+        result = convert_table(args.file, target=args.to, out_path=args.out,
+                               sheet=args.sheet)
+    except ValueError as exc:
+        print(f"\n  Ошибка: {exc}")
+        return 1
+    print(f"\n  Готово: {result['path']}")
+    print(f"  строк: {result['rows']}, колонок: {result['cols']}")
+    return 0
+
+
+def cmd_convert_subs(args) -> int:
+    try:
+        out = convert_subtitle(args.file, target=args.to, out_path=args.out)
+    except ValueError as exc:
+        print(f"\n  Ошибка: {exc}")
+        return 1
+    print(f"\n  Готово: {out}")
+    return 0
+
+
+def cmd_trim(args, _retry: bool = False) -> int:
+    try:
+        result = trim_media(args.file, out_path=args.out, start=args.start,
+                            end=args.end, quality=args.quality,
+                            progress_cb=_cli_task_progress)
+    except NeedsModuleError as exc:
+        print()
+        if not _retry and _offer_module_install(exc.module_key):
+            return cmd_trim(args, _retry=True)
+        return 2
+    except CliError as exc:
+        print(f"\n  Ошибка FFmpeg: {exc.message}")
+        return 1
+    except ValueError as exc:
+        print(f"\n  Ошибка: {exc}")
+        return 1
+    print(f"\n  Готово: {result['path']}")
+    print(f"  фрагмент {result['duration_sec']} с, "
+          f"{result['in_mb']} МБ -> {result['out_mb']} МБ")
+    return 0
+
+
+def cmd_normalize(args, _retry: bool = False) -> int:
+    try:
+        result = normalize_volume(args.file, out_path=args.out,
+                                  progress_cb=_cli_task_progress)
+    except NeedsModuleError as exc:
+        print()
+        if not _retry and _offer_module_install(exc.module_key):
+            return cmd_normalize(args, _retry=True)
+        return 2
+    except CliError as exc:
+        print(f"\n  Ошибка FFmpeg: {exc.message}")
+        return 1
+    print(f"\n  Готово: {result['path']}")
+    print(f"  {result['in_mb']} МБ -> {result['out_mb']} МБ, {result['seconds']} с")
+    return 0
+
+
+def cmd_frames(args, _retry: bool = False) -> int:
+    try:
+        result = extract_frames(args.file, out_dir=args.out, mode=args.mode,
+                                at=args.at, fps=args.fps, fmt=args.fmt,
+                                progress_cb=_cli_task_progress)
+    except NeedsModuleError as exc:
+        print()
+        if not _retry and _offer_module_install(exc.module_key):
+            return cmd_frames(args, _retry=True)
+        return 2
+    except CliError as exc:
+        print(f"\n  Ошибка FFmpeg: {exc.message}")
+        return 1
+    except ValueError as exc:
+        print(f"\n  Ошибка: {exc}")
+        return 1
+    print(f"\n  Готово: {result['count']} кадр(ов) в {result['out_dir']}")
+    return 0
+
+
+def cmd_slideshow(args, _retry: bool = False) -> int:
+    try:
+        result = make_slideshow(args.files, out_path=args.out,
+                                duration=args.duration, fps=args.fps,
+                                width=args.width, audio=args.audio,
+                                quality=args.quality,
+                                progress_cb=_cli_task_progress)
+    except NeedsModuleError as exc:
+        print()
+        if not _retry and _offer_module_install(exc.module_key):
+            return cmd_slideshow(args, _retry=True)
+        return 2
+    except CliError as exc:
+        print(f"\n  Ошибка FFmpeg: {exc.message}")
+        return 1
+    except ValueError as exc:
+        print(f"\n  Ошибка: {exc}")
+        return 1
+    print(f"\n  Готово: {result['path']}")
+    print(f"  слайдов: {result['slides']}, длительность {result['duration_sec']} с, "
+          f"{result['out_mb']} МБ")
+    return 0
+
+
 def cmd_demo(_args) -> int:
     """Самопроверка встроенного ядра: PDF, изображения, OCR (если модуль готов)."""
     passed, failed = 0, 0
@@ -342,6 +480,89 @@ def cmd_demo(_args) -> int:
             unlocked = decrypt_pdf(protected, work / "unlocked.pdf", password="sprint1")
             check("decrypt_pdf с верным паролем",
                   not fitz.open(unlocked).needs_pass)
+
+            # --- Спринт 5: книги и документы в PDF (CBZ и SVG) --------------
+            cbz_dir = work / "cbz_src"
+            cbz_dir.mkdir()
+            for page_img in images[:2]:
+                (cbz_dir / page_img.name).write_bytes(page_img.read_bytes())
+            cbz = work / "comic.cbz"
+            import zipfile as _zip
+            with _zip.ZipFile(cbz, "w") as zf:
+                for page_img in sorted(cbz_dir.iterdir()):
+                    zf.write(page_img, page_img.name)
+            cbz_pdf = docs_to_pdf(cbz, work / "comic.pdf")
+            check("docs_to_pdf CBZ -> PDF",
+                  fitz.open(cbz_pdf).page_count >= 1)
+
+            svg = work / "pic.svg"
+            svg.write_text(
+                '<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120">'
+                '<circle cx="60" cy="60" r="50" fill="#e8590c"/></svg>',
+                encoding="utf-8")
+            svg_pdf = docs_to_pdf(svg, work / "pic.pdf")
+            check("docs_to_pdf SVG -> PDF",
+                  svg_pdf.stat().st_size > 0 and fitz.open(svg_pdf).page_count == 1)
+
+            # --- Спринт 5: анимация из картинок (GIF и WEBP) ----------------
+            gif = images_to_animation(images[:3], work / "anim.gif", fmt="gif", fps=4)
+            from PIL import Image as _Image
+            with _Image.open(gif) as g:
+                check("images_to_animation GIF (3 кадра, зациклен)",
+                      getattr(g, "n_frames", 1) == 3 and getattr(g, "info", {}).get("loop") == 0)
+            webp_anim = images_to_animation(images[:3], work / "anim.webp",
+                                            fmt="webp", fps=4, quality=80)
+            with _Image.open(webp_anim) as w:
+                check("images_to_animation WEBP (3 кадра)",
+                      getattr(w, "n_frames", 1) == 3)
+
+            # --- Спринт 5: таблицы (openpyxl) --------------------------------
+            from openpyxl import Workbook as _Wb, load_workbook as _load_wb
+            book = _Wb()
+            sheet = book.active
+            sheet.title = "Data"
+            sheet.append(["Город", "Население"])
+            sheet.append(["Тула", 462000])
+            sheet.append(["Самара", 1135000])
+            xlsx_src = work / "cities.xlsx"
+            book.save(xlsx_src)
+            to_csv = convert_table(xlsx_src, target="csv", out_path=work / "cities.csv")
+            csv_text = (work / "cities.csv").read_text(encoding="utf-8-sig")
+            check("convert_table XLSX -> CSV (строки и заголовок)",
+                  to_csv["rows"] == 3 and "Тула" in csv_text)
+            to_json = convert_table(xlsx_src, target="json", out_path=work / "cities.json")
+            json_data = json.loads((work / "cities.json").read_text(encoding="utf-8"))
+            check("convert_table XLSX -> JSON (массив объектов)",
+                  isinstance(json_data, list) and len(json_data) == 2
+                  and json_data[0].get("Город") == "Тула")
+            back_xlsx = convert_table(work / "cities.csv", target="xlsx",
+                                      out_path=work / "cities_back.xlsx")
+            reloaded = _load_wb(work / "cities_back.xlsx")
+            check("convert_table CSV -> XLSX (круговая проверка)",
+                  reloaded["Data"]["B2"].value == 462000)
+            reloaded.close()
+
+            # --- Спринт 5: субтитры (SRT -> VTT -> SBV -> SRT) ---------------
+            srt = work / "subs.srt"
+            srt.write_text(
+                "1\n00:00:01,000 --> 00:00:03,500\nПривет, мир!\n\n"
+                "2\n00:00:04,000 --> 00:00:06,250\nПроверка субтитров\n",
+                encoding="utf-8")
+            vtt = convert_subtitle(srt, target="vtt", out_path=work / "subs.vtt")
+            vtt_text = vtt.read_text(encoding="utf-8")
+            check("convert_subtitle SRT -> VTT (заголовок WEBVTT)",
+                  vtt_text.startswith("WEBVTT")
+                  and "00:00:01.000 --> 00:00:03.500" in vtt_text)
+            sbv = convert_subtitle(vtt, target="sbv", out_path=work / "subs.sbv")
+            sbv_text = sbv.read_text(encoding="utf-8")
+            check("convert_subtitle VTT -> SBV (формат YouTube)",
+                  "00:00:01.000,00:00:03.500" in sbv_text
+                  and "Привет, мир!" in sbv_text)
+            srt_back = convert_subtitle(sbv, target="srt", out_path=work / "subs_back.srt")
+            back_text = srt_back.read_text(encoding="utf-8")
+            check("convert_subtitle SBV -> SRT (таймкоды сохранены)",
+                  "00:00:04,000 --> 00:00:06,250" in back_text
+                  and "Проверка субтитров" in back_text)
 
             # --- OCR: страница с русским текстом --------------------------
             try:
@@ -431,6 +652,65 @@ def build_parser() -> argparse.ArgumentParser:
                       choices=sorted(DOC_OUTPUT), help="целевой формат")
     cdoc.add_argument("--out", default=None, help="путь результата")
     cdoc.set_defaults(func=cmd_convert_doc)
+
+    d2p = sub.add_parser("docs-to-pdf",
+                         help="книга/документ (EPUB/XPS/FB2/CBZ/SVG) в PDF")
+    d2p.add_argument("file")
+    d2p.add_argument("--out", default=None, help="путь результата")
+    d2p.set_defaults(func=cmd_docs_to_pdf)
+
+    ctable = sub.add_parser("convert-table",
+                            help="таблицы: XLSX <-> CSV/TSV/JSON (openpyxl)")
+    ctable.add_argument("file")
+    ctable.add_argument("--to", required=True,
+                        choices=["csv", "tsv", "json", "xlsx"], help="целевой формат")
+    ctable.add_argument("--out", default=None, help="путь результата")
+    ctable.add_argument("--sheet", type=int, default=1,
+                        help="номер листа XLSX (по умолчанию 1)")
+    ctable.set_defaults(func=cmd_convert_table)
+
+    csubs = sub.add_parser("convert-subs",
+                           help="субтитры: SRT <-> VTT <-> SBV")
+    csubs.add_argument("file")
+    csubs.add_argument("--to", required=True,
+                       choices=["srt", "vtt", "sbv"], help="целевой формат")
+    csubs.add_argument("--out", default=None, help="путь результата")
+    csubs.set_defaults(func=cmd_convert_subs)
+
+    trim = sub.add_parser("trim", help="обрезка видео/аудио по времени (FFmpeg)")
+    trim.add_argument("file")
+    trim.add_argument("--start", required=True, help="начало: 90 или 00:01:30")
+    trim.add_argument("--end", required=True, help="конец фрагмента")
+    trim.add_argument("--out", default=None, help="путь результата")
+    trim.add_argument("--quality", type=int, default=7, help="качество 1-10")
+    trim.set_defaults(func=cmd_trim)
+
+    norm = sub.add_parser("normalize",
+                          help="нормализация громкости loudnorm (FFmpeg)")
+    norm.add_argument("file")
+    norm.add_argument("--out", default=None, help="путь результата")
+    norm.set_defaults(func=cmd_normalize)
+
+    fr = sub.add_parser("frames", help="кадры из видео (FFmpeg)")
+    fr.add_argument("file")
+    fr.add_argument("--mode", default="single", choices=["single", "sequence"],
+                    help="single — кадр по метке, sequence — серия")
+    fr.add_argument("--at", default="0", help="метка времени для single")
+    fr.add_argument("--fps", type=int, default=1, help="кадров в секунду для sequence")
+    fr.add_argument("--fmt", default="png", choices=["png", "jpg"], help="формат кадров")
+    fr.add_argument("--out", default=None, help="папка результата")
+    fr.set_defaults(func=cmd_frames)
+
+    slide = sub.add_parser("slideshow", help="слайд-шоу из картинок в MP4 (FFmpeg)")
+    slide.add_argument("files", nargs="+", help="картинки по порядку")
+    slide.add_argument("--audio", default=None, help="музыка (дорожка вшивается)")
+    slide.add_argument("--duration", type=float, default=3.0,
+                       help="длительность слайда в секундах")
+    slide.add_argument("--fps", type=int, default=30, help="частота кадров видео")
+    slide.add_argument("--width", type=int, default=1920, help="ширина видео")
+    slide.add_argument("--out", default=None, help="путь результата")
+    slide.add_argument("--quality", type=int, default=7, help="качество 1-10")
+    slide.set_defaults(func=cmd_slideshow)
 
     sub.add_parser("demo", help="самопроверка встроенного ядра").set_defaults(func=cmd_demo)
     sub.add_parser("smoke", help="безоконная проверка GUI-стека "

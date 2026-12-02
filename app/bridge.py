@@ -51,15 +51,24 @@ from .cliRunner import (
     MEDIA_TARGETS,
     convert_document,
     convert_media,
+    extract_frames,
+    make_slideshow,
+    normalize_volume,
+    trim_media,
 )
 from .core import (
     NeedsModuleError,
+    SubtitleError,
     compress_image,
     compress_pdf,
     convert_image,
+    convert_subtitle,
+    convert_table,
     decrypt_pdf,
     delete_pages,
+    docs_to_pdf,
     extract_text_from_image_or_pdf,
+    images_to_animation,
     images_to_pdf,
     merge_pdfs,
     pdf_to_images,
@@ -74,37 +83,53 @@ log = logging.getLogger("bridge")
 
 # ------------------------------------------------------ группы расширений ---
 # Совпадают с возможностями ядра: PDF, изображения (core.READ_EXTENSIONS),
-# медиа (FFmpeg) и документы (Pandoc, DOC_INPUT_EXTS).
+# медиа (FFmpeg), документы (Pandoc, DOC_INPUT_EXTS), книги и документы
+# в PDF (PyMuPDF), таблицы (openpyxl) и субтитры (stdlib) — Спринт 5.
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".bmp", ".ico",
-              ".tif", ".tiff", ".gif", ".svg"}
+              ".tif", ".tiff", ".gif", ".svg",
+              ".heic", ".heif", ".avif"}          # 0.3.0: HEIC/AVIF на входе
 PDF_EXTS = {".pdf"}
 MEDIA_EXTS = {".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv",
               ".ts", ".m4v", ".mp3", ".m4a", ".wav", ".ogg", ".flac",
               ".aac", ".opus", ".wma"}
 DOC_EXTS = set(DOC_INPUT_EXTS)
+BOOKS_EXTS = {".epub", ".xps", ".oxps", ".fb2", ".cbz", ".cbr", ".svg"}
+TABLE_EXTS = {".xlsx", ".csv", ".tsv", ".json"}
+SUBS_EXTS = {".srt", ".vtt", ".sbv"}
 
 ACCEPT_GROUPS: Dict[str, List[str]] = {
     "pdf": sorted(PDF_EXTS),
     "images": sorted(IMAGE_EXTS),
     "media": sorted(MEDIA_EXTS),
     "docs": sorted(DOC_EXTS),
+    "books": sorted(BOOKS_EXTS),
+    "tables": sorted(TABLE_EXTS),
+    "subs": sorted(SUBS_EXTS),
     "ocr": sorted(PDF_EXTS | IMAGE_EXTS),
-    "any": sorted(PDF_EXTS | IMAGE_EXTS | MEDIA_EXTS | DOC_EXTS),
+    "any": sorted(PDF_EXTS | IMAGE_EXTS | MEDIA_EXTS | DOC_EXTS
+                  | BOOKS_EXTS | TABLE_EXTS | SUBS_EXTS),
 }
 
 # Фильтры для системного диалога выбора файлов (pywebview).
 DIALOG_FILTERS: Dict[str, List[str]] = {
     "pdf": ["PDF files (*.pdf)"],
-    "images": ["Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico;*.tif;*.tiff;*.gif;*.svg)",
+    "images": ["Images (*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico;*.tif;*.tiff;*.gif;*.svg;"
+               "*.heic;*.heif;*.avif)",
                "All files (*.*)"],
     "media": ["Media (*.mp4;*.mkv;*.webm;*.avi;*.mov;*.flv;*.wmv;*.ts;*.m4v;"
               "*.mp3;*.m4a;*.wav;*.ogg;*.flac;*.aac;*.opus;*.wma)",
               "All files (*.*)"],
     "docs": ["Documents (*.md;*.markdown;*.docx;*.html;*.htm;*.epub;*.txt;"
-             "*.odt;*.csv;*.tsv;*.json)", "All files (*.*)"],
+             "*.odt;*.csv;*.tsv;*.json;*.tex;*.latex;*.rst;*.wiki;*.mediawiki)",
+             "All files (*.*)"],
+    "books": ["Books and documents (*.epub;*.xps;*.oxps;*.fb2;*.cbz;*.cbr;*.svg)",
+              "All files (*.*)"],
+    "tables": ["Tables (*.xlsx;*.csv;*.tsv;*.json)", "All files (*.*)"],
+    "subs": ["Subtitles (*.srt;*.vtt;*.sbv)", "All files (*.*)"],
     "ocr": ["PDF and images (*.pdf;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.ico;"
-            "*.tif;*.tiff;*.gif;*.svg)", "All files (*.*)"],
+            "*.tif;*.tiff;*.gif;*.svg;*.heic;*.heif;*.avif)",
+            "All files (*.*)"],
     "any": ["All files (*.*)"],
 }
 
@@ -309,7 +334,9 @@ class Api:
         run = self._runs.get(run_id)
         if not run:
             return {"canceled": False, "error": "Операция не найдена"}
-        cancelable = run["tool"] in {"media-convert", "doc-convert"}
+        cancelable = run["tool"] in {
+            "media-convert", "doc-convert", "media-trim", "media-normalize",
+            "media-frames", "media-slideshow"}
         if cancelable:
             run["cancel_event"].set()
         return {"canceled": cancelable}
@@ -407,9 +434,17 @@ class Api:
             "img-convert": lambda: self._img_convert(params, run_id),
             "img-resize": lambda: self._img_resize(params, run_id),
             "img-compress": lambda: self._img_compress(params, run_id),
+            "img-to-animation": lambda: self._img_animation(params, run_id),
             "ocr-recognize": lambda: self._ocr(params, run_id),
             "media-convert": lambda: self._media(params, run_id),
+            "media-trim": lambda: self._media_trim(params, run_id),
+            "media-normalize": lambda: self._media_normalize(params, run_id),
+            "media-frames": lambda: self._media_frames(params, run_id),
+            "media-slideshow": lambda: self._media_slideshow(params, run_id),
             "doc-convert": lambda: self._doc(params, run_id),
+            "docs-to-pdf": lambda: self._docs_to_pdf(params),
+            "table-convert": lambda: self._table(params),
+            "subtitle-convert": lambda: self._subtitle(params),
         }
         impl = dispatch.get(tool_id)
         if impl is None:
@@ -559,6 +594,22 @@ class Api:
             outputs.append(self._out_row(out))
         return {"outputs": outputs}
 
+    # -- анимации (Спринт 5) ---------------------------------------------------
+
+    def _img_animation(self, params: dict, run_id: str) -> Dict[str, object]:
+        files = self._require_files(params, "files", min_count=2, exts=IMAGE_EXTS)
+        fmt = str(params.get("fmt") or "gif").lower()
+        if fmt not in {"gif", "webp"}:
+            raise ValueError(f"Формат анимации {fmt} не поддерживается")
+        fps = self._int(params, "fps", default=8, lo=1, hi=60)
+        quality = self._int(params, "quality", default=85, lo=1, hi=100)
+        self._emit({"type": "tool:progress", "run_id": run_id, "percent": None,
+                    "message": f"Сборка анимации ({len(files)} кадров)..."})
+        out = _unique_path(files[0].parent / f"animation.{fmt}")
+        images_to_animation(files, out, fmt=fmt, fps=int(fps), quality=int(quality))
+        return {"outputs": [self._out_row(out)],
+                "stats": {"frames": len(files), "fps": int(fps)}}
+
     # -- OCR ------------------------------------------------------------------
 
     def _ocr(self, params: dict, run_id: str) -> Dict[str, object]:
@@ -600,6 +651,70 @@ class Api:
                 "stats": {"in_mb": result["in_mb"], "out_mb": result["out_mb"],
                           "seconds": result["seconds"], "target": result["target"]}}
 
+    # -- операции FFmpeg Спринта 5 ---------------------------------------------
+
+    def _media_trim(self, params: dict, run_id: str) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=MEDIA_EXTS)
+        start = str(params.get("start") or "0").strip() or "0"
+        end = str(params.get("end") or "").strip()
+        if not end:
+            raise ValueError("Укажите конец фрагмента")
+        cancel = self._runs[run_id]["cancel_event"]
+        result = trim_media(src, start=start, end=end,
+                            quality=self._int(params, "quality", default=7, lo=1, hi=10),
+                            progress_cb=self._progress_cb(run_id),
+                            cancel_event=cancel)
+        return {"outputs": [self._out_row(Path(result["path"]))],
+                "stats": {"in_mb": result["in_mb"], "out_mb": result["out_mb"],
+                          "seconds": result["seconds"],
+                          "duration_sec": result["duration_sec"],
+                          "target": result["target"]}}
+
+    def _media_normalize(self, params: dict, run_id: str) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=MEDIA_EXTS)
+        cancel = self._runs[run_id]["cancel_event"]
+        result = normalize_volume(src,
+                                  progress_cb=self._progress_cb(run_id),
+                                  cancel_event=cancel)
+        return {"outputs": [self._out_row(Path(result["path"]))],
+                "stats": {"in_mb": result["in_mb"], "out_mb": result["out_mb"],
+                          "seconds": result["seconds"], "target": result["target"]}}
+
+    def _media_frames(self, params: dict, run_id: str) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=MEDIA_EXTS)
+        mode = str(params.get("mode") or "single")
+        cancel = self._runs[run_id]["cancel_event"]
+        result = extract_frames(
+            src, mode=mode,
+            at=str(params.get("at") or "0"),
+            fps=self._int(params, "fps", default=1, lo=1, hi=60),
+            fmt=str(params.get("fmt") or "png").lower(),
+            progress_cb=self._progress_cb(run_id),
+            cancel_event=cancel)
+        return {"outputs": [self._out_row(Path(p)) for p in result["paths"]],
+                "stats": {"count": result["count"], "out_dir": result["out_dir"],
+                          "seconds": result["seconds"]}}
+
+    def _media_slideshow(self, params: dict, run_id: str) -> Dict[str, object]:
+        files = self._require_files(params, "files", min_count=1, exts=IMAGE_EXTS)
+        audio = str(params.get("audio") or "").strip() or None
+        if audio and not Path(audio).is_file():
+            raise FileNotFoundError(f"Аудиофайл не найден: {audio}")
+        cancel = self._runs[run_id]["cancel_event"]
+        result = make_slideshow(
+            files,
+            duration=self._int(params, "duration", default=3, lo=1, hi=60) or 3,
+            fps=self._int(params, "fps", default=30, lo=1, hi=60),
+            width=self._int(params, "width", default=1920, lo=256, hi=3840),
+            audio=audio,
+            quality=self._int(params, "quality", default=7, lo=1, hi=10),
+            progress_cb=self._progress_cb(run_id),
+            cancel_event=cancel)
+        return {"outputs": [self._out_row(Path(result["path"]))],
+                "stats": {"slides": result["slides"],
+                          "duration_sec": result["duration_sec"],
+                          "seconds": result["seconds"], "out_mb": result["out_mb"]}}
+
     def _doc(self, params: dict, run_id: str) -> Dict[str, object]:
         (src,) = self._require_files(params, "file", exts=DOC_EXTS)
         target = str(params.get("target") or "docx").lower()
@@ -615,3 +730,49 @@ class Api:
         return {"outputs": [self._out_row(Path(result["path"]))],
                 "stats": {"in_mb": result["in_mb"], "out_mb": result["out_mb"],
                           "seconds": result["seconds"], "target": result["target"]}}
+
+    # -- книги и документы в PDF (Спринт 5, встроенный PyMuPDF) -----------------
+
+    def _docs_to_pdf(self, params: dict) -> Dict[str, object]:
+        files = self._require_files(params, "files", min_count=1, exts=BOOKS_EXTS)
+        outputs = []
+        for src in files:
+            out = src.with_suffix(".pdf")
+            if out.exists() and out.resolve() == src.resolve():
+                out = src.with_name(f"{src.stem}_converted.pdf")
+            # docs_to_pdf возвращает фактический путь (_unique_path мог его
+            # переименовать) — в результат идёт именно он
+            outputs.append(self._out_row(docs_to_pdf(src, _unique_path(out))))
+        return {"outputs": outputs}
+
+    # -- таблицы (Спринт 5, openpyxl) -------------------------------------------
+
+    def _table(self, params: dict) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=TABLE_EXTS)
+        target = str(params.get("target") or "csv").lower()
+        sheet = self._int(params, "sheet", default=1, lo=1)
+        ext = src.suffix.lower().lstrip(".")
+        out = None
+        if ext == target or (ext == "tsv" and target == "csv"):
+            out = _unique_path(src.with_name(f"{src.stem}_converted.{target}"))
+        result = convert_table(src, target=target, out_path=out,
+                               sheet=int(sheet or 1))
+        return {"outputs": [self._out_row(Path(result["path"]))],
+                "stats": {"rows": result["rows"], "cols": result["cols"],
+                          "target": target}}
+
+    # -- субтитры (Спринт 5, stdlib) ---------------------------------------------
+
+    def _subtitle(self, params: dict) -> Dict[str, object]:
+        (src,) = self._require_files(params, "file", exts=SUBS_EXTS)
+        target = str(params.get("target") or "vtt").lower()
+        if target not in {"srt", "vtt", "sbv"}:
+            raise ValueError(f"Целевой формат {target} не поддерживается")
+        out = None
+        if src.suffix.lower().lstrip(".") == target:
+            out = _unique_path(src.with_name(f"{src.stem}_converted.{target}"))
+        try:
+            result_path = convert_subtitle(src, target=target, out_path=out)
+        except SubtitleError as exc:
+            raise ValueError(str(exc)) from exc
+        return {"outputs": [self._out_row(result_path)]}

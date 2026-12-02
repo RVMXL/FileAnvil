@@ -27,8 +27,12 @@ into a single executable.
 ### Images (Pillow + cairosvg)
 
 - conversion of PNG, JPG, WEBP, BMP, ICO, TIFF; SVG as input (rasterized);
+  **HEIC/HEIF (iPhone photos) and AVIF** as input via pillow-heif and
+  pillow-avif-plugin (0.3.0);
 - resize by width/height/percent (LANCZOS);
-- compression (WEBP/JPG quality + max-side limit).
+- compression (WEBP/JPG quality + max-side limit);
+- **images to GIF/WebP animation** (0.3.0): a set of pictures with a chosen
+  pace (frames per second), no module download needed.
 
 ### OCR: scans and photos to text (Russian + English)
 
@@ -42,10 +46,27 @@ into a single executable.
   message for the install modal; the interface downloads the pack and
   continues processing.
 
+### Books and documents to PDF (0.3.0, built-in PyMuPDF)
+
+- EPUB, XPS/OpenXPS, FB2, comic archives CBZ/CBR and vector SVG convert to
+  PDF with the same engine as the PDF tools — several files in one run.
+
+### Tables (0.3.0, openpyxl)
+
+- XLSX → CSV/TSV/JSON with a sheet picker; CSV/TSV/JSON → XLSX with auto
+  column width; numbers restored as numbers (leading-zero codes stay text);
+- the CSV/TSV delimiter is detected from the first line — Russian Excel
+  semicolon exports are read correctly.
+
+### Subtitles (0.3.0, standard library)
+
+- SRT ↔ WebVTT ↔ SBV (YouTube) in any direction; timestamps survive to the
+  millisecond, cue numbering is recalculated.
+
 ## Module manager (`engineManager.py`)
 
-- checks for `ffmpeg(.exe)` / `pandoc(.exe)` in `./bin` and for
-  `cyrillic_PP-OCRv3_rec.onnx` + `cyrillic_dict.txt` in `./models`;
+- checks for `ffmpeg(.exe)` / `pandoc(.exe)` / `typst(.exe)` in `./bin` and
+  for `cyrillic_PP-OCRv3_rec.onnx` + `cyrillic_dict.txt` in `./models`;
 - `describe_missing(key)` returns the data for the install modal:
   *"To recognize Russian text, the OCR language pack (≈9 MB) must be
   downloaded. Download it now?"*;
@@ -53,14 +74,14 @@ into a single executable.
   thread), reports progress in percent via the callback, unpacks archives
   into `./bin` (with path traversal protection) and verifies integrity at
   the end;
-- mirrors per file (gyan.dev/BtbN for FFmpeg; the official Pandoc release;
-  HuggingFace + the PaddleOCR repository for the dictionary) are tried in
-  order;
+- mirrors per file (gyan.dev/BtbN for FFmpeg; the official Pandoc and typst
+  releases; HuggingFace + the PaddleOCR repository for the dictionary) are
+  tried in order;
 - a repeated `ensure` for the same module never starts a second download;
 - `status()` — a "ready / not installed / version / size" summary for the
   "Modules" tile in the interface.
 
-## Video/audio and document converter (`cliRunner.py`, Sprint 2)
+## Video/audio and document converter (`cliRunner.py`)
 
 A wrapper over the CLI of the downloaded engines with a single progress
 contract (same as module downloads): `CliTask` (state/percent/message/speed)
@@ -69,14 +90,20 @@ contract (same as module downloads): `CliTask` (state/percent/message/speed)
 **Video/audio** (`convert_media`): mp4/mkv (libx264 CRF), webm (VP9 + Opus),
 gif (palettegen/paletteuse), mp3/m4a/wav/ogg/flac; audio extraction from
 video; quality 1..10 maps to CRF/-q:a/-b:a. FFmpeg runs with
-`-progress pipe:1` — percent = out_time / source duration (ffprobe);
-Pandoc has no progress protocol — a spinner with stages and a timer is used.
+`-progress pipe:1` — percent = out_time / source duration (ffprobe).
+
+**FFmpeg operations** (0.3.0): trim by time (container kept, exact cut),
+volume normalization (EBU R128 loudnorm, video copied without re-encoding),
+frames (one by timestamp or a series at a chosen fps, PNG/JPG) and a
+slideshow builder (images + optional music → MP4, concat demuxer).
 
 **Documents** (`convert_document`): input md, docx, html, epub, txt, odt,
-csv/tsv/json; output docx, html, md, epub, txt, rtf, odt (RTF — output only);
-html with --standalone. When an engine is missing, both operations raise
-`NeedsModuleError` — the same "modal → one-click download → keep processing"
-scenario.
+csv/tsv/json, tex/latex, rst, wiki/mediawiki; output docx, html, md, epub,
+txt, rtf, odt, latex, rst, mediawiki — and **pdf** rendered through the
+typst module (`pandoc --pdf-engine=typst`, 0.3.0; no LaTeX installation,
+Cyrillic via system fonts). html with --standalone. When an engine is
+missing, the operations raise `NeedsModuleError` — the same
+"modal → one-click download → keep processing" scenario.
 
 ## Interface (Sprint 3, `ui/` + `bridge.py`)
 
@@ -84,9 +111,12 @@ A native pywebview window + clean HTML5/CSS3/Vanilla JS: no frameworks,
 no external requests, no web fonts — the interface works fully offline.
 
 - **Main screen** (PDF24-style Bento Grid): a large drag-and-drop zone and
-  15 tool tiles in 5 categories — PDF (merge, split, delete/rotate pages,
+  23 tool tiles in 8 categories — PDF (merge, split, delete/rotate pages,
   compress, PDF↔images, protect/unprotect), images (convert, resize,
-  compress), OCR "scan to text/Word", video/audio, documents.
+  compress, GIF/WebP animation), books→PDF (EPUB/XPS/FB2/CBZ/SVG), OCR
+  "scan to text/Word", video/audio (converter, trim, volume, frames,
+  slideshow), documents (Pandoc, incl. PDF via typst), tables
+  (XLSX↔CSV/TSV/JSON), subtitles (SRT/VTT/SBV).
 - **Context routing**: drop files onto the main screen — the interface reads
   the extensions and suggests only the operations that make sense.
 - **Tool screen**: file list + system pick dialog, an options form with

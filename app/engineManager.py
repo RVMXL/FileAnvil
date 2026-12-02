@@ -205,6 +205,52 @@ MODULES: Dict[str, ModuleSpec] = {
             ],
         },
     ),
+    # Спринт 5 (0.3.0): typst — движок PDF для Pandoc. Закрывает главный
+    # пробел «документ в PDF» без LaTeX и без LibreOffice: pandoc 3.x
+    # рендерит PDF одной командой (pandoc input.docx --pdf-engine=typst).
+    # typst распространяется одним бинарником (Apache-2.0), системные
+    # шрифты Windows/macOS/Linux находит сам — кириллица работает из коробки.
+    "typst": ModuleSpec(
+        key="typst",
+        title="typst (движок PDF для Pandoc)",
+        purpose="Для конвертации документов в PDF нужно загрузить движок typst",
+        approx_size_mb=23.0,
+        bin_files={
+            "windows": ["typst.exe"],
+            "linux": ["typst"],
+            "macos": ["typst"],
+        },
+        # Официальные релизы typst/typst; тег v0.15.1 проверен при выпуске
+        # 0.3.0 (zip для Windows — 22,5 МБ).
+        sources={
+            "windows": lambda: [{
+                "kind": "archive",
+                "mirrors": [
+                    "https://github.com/typst/typst/releases/download/v0.15.1/"
+                    "typst-x86_64-pc-windows-msvc.zip",
+                ],
+                "save_as": "typst.zip",
+            }],
+            "linux": lambda: [{
+                "kind": "archive",
+                "mirrors": [
+                    "https://github.com/typst/typst/releases/download/v0.15.1/"
+                    "typst-x86_64-unknown-linux-musl.tar.xz",
+                ],
+                "save_as": "typst.tar.xz",
+            }],
+            "macos": lambda: [{
+                "kind": "archive",
+                "mirrors": [
+                    "https://github.com/typst/typst/releases/download/v0.15.1/"
+                    "typst-aarch64-apple-darwin.tar.xz",
+                    "https://github.com/typst/typst/releases/download/v0.15.1/"
+                    "typst-x86_64-apple-darwin.tar.xz",
+                ],
+                "save_as": "typst.tar.xz",
+            }],
+        },
+    ),
 }
 
 # Для ocr_cyrillic набор источников одинаков на всех ОС — дублируем ссылки.
@@ -530,13 +576,13 @@ class EngineManager:
     # ------------------------------------------------------------ версия ----
 
     def probe_version(self, key: str, timeout: float = 15.0) -> Optional[str]:
-        """Первая строка вывода `ffmpeg -version` / `pandoc --version`."""
+        """Первая строка вывода `ffmpeg -version` / `pandoc --version` / `typst --version`."""
         path = self.binary_path(key)
         if not path:
             return None
         if key in self._version_cache:
             return self._version_cache[key]
-        flag = "--version" if key == "pandoc" else "-version"
+        flag = "--version" if key in {"pandoc", "typst"} else "-version"
         try:
             proc = subprocess.run([str(path), flag], capture_output=True,
                                   text=True, timeout=timeout)

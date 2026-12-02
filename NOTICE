@@ -17,6 +17,9 @@ PyInstaller соответствующие уведомления сохраня
 * RapidOCR onnxruntime — Apache-2.0. https://github.com/RapidAI/RapidOCR
 * ONNX Runtime — MIT. https://github.com/microsoft/onnxruntime
 * python-docx — MIT. https://github.com/python-openxml/python-docx
+* pillow-heif — BSD-3-Clause. https://github.com/c0nze66/pillow-heif
+* pillow-avif-plugin — MIT. https://github.com/fdintino/pillow-avif-plugin
+* openpyxl — MIT. https://openpyxl.readthedocs.io
 * pywebview — BSD-3-Clause. https://github.com/r0x0r/pywebview
 * PyInstaller — GPL-2.0 с исключением для выходного исполняемого файла
   (PyInstaller Bootloader Exception): собранное приложение лицензии GPL
@@ -28,6 +31,8 @@ PyInstaller соответствующие уведомления сохраня
   (gpl-билды содержат компоненты под GPL). https://ffmpeg.org
 * Pandoc (официальные релизы jgm/pandoc) — GPL-2.0+.
   https://github.com/jgm/pandoc
+* typst (официальные релизы typst/typst) — Apache-2.0.
+  https://github.com/typst/typst
 
 --- Языковые модели OCR (./models, докачиваются программой) -------------
 
@@ -36,6 +41,6 @@ PyInstaller соответствующие уведомления сохраня
 * cyrillic_dict.txt — словарь символов PaddleOCR, Apache-2.0.
   https://github.com/PaddlePaddle/PaddleOCR
 
-Приложение само не содержит и не распространяет FFmpeg, Pandoc и модели:
-они скачиваются конечным пользователем из первоисточников в момент
-первого использования соответствующей функции.
+Приложение само не содержит и не распространяет FFmpeg, Pandoc, typst
+и модели: они скачиваются конечным пользователем из первоисточников в
+момент первого использования соответствующей функции.

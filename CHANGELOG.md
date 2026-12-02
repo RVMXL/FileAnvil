@@ -6,7 +6,7 @@ The changelog covers changes to the application itself — repo, CI and
 release-process work is not logged here.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## Unreleased (next)
+## 0.3.0 — Sprint 5 (current; new conversions)
 
 ### Added: installing modules by button in the module manager
 - The "Modules" manager now lets you install any module yourself — an
@@ -22,7 +22,69 @@ Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 - New "Download all missing" button installs every module missing for the
   current OS in one click.
 
-## 0.2.0 — Sprint 4 (current; installer)
+### Added: books and documents to PDF (built-in engine)
+- New "Books & documents to PDF" category: EPUB, XPS/OpenXPS, FB2, comic
+  archives CBZ/CBR and vector SVG are converted to PDF by the same
+  PyMuPDF engine as the rest of the PDF tools — no new modules to download.
+- The tool accepts several files at once (a folder of books in one run).
+
+### Added: tables — XLSX ↔ CSV/TSV/JSON (openpyxl)
+- New "Tables" category: XLSX to CSV/TSV/JSON with a sheet picker
+  (first sheet by default), CSV/TSV/JSON back to XLSX with auto column
+  width based on content.
+- Numbers are restored as numbers on the way to XLSX; leading-zero codes
+  ("007", article numbers) stay text. The CSV/TSV delimiter is detected
+  from the first line — semicolon exports from a Russian Excel are read
+  correctly.
+- CSV ↔ TSV re-delimits the same sheet; JSON accepts an array of objects
+  or an array of arrays.
+
+### Added: subtitles — SRT, VTT, SBV (standard library)
+- New "Subtitles" category: SRT ↔ WebVTT ↔ SBV (the YouTube format) in any
+  direction, no dependencies at all. Timestamps survive to the
+  millisecond, cue numbering is recalculated, BOM files are read fine.
+
+### Added: images to GIF/WebP animation
+- "Images to GIF/WebP" in the Images category: a set of pictures becomes
+  an animation with adjustable pace (frames per second) and WEBP quality.
+  Built on the existing Pillow — the reverse direction of the FFmpeg
+  "video to GIF", works without any module download.
+- Frames are resized to the first frame's size when they differ.
+
+### Added: HEIC/HEIF and AVIF input for images
+- pillow-heif (BSD-3-Clause) and pillow-avif-plugin (MIT) plug into the
+  existing Pillow: iPhone photos (HEIC/HEIF, iOS 11+) and AVIF are now
+  accepted everywhere images are — conversion, resize, compress,
+  images→PDF, animation and OCR. Adding both formats costs ~4 MB of the
+  installer.
+
+### Added: FFmpeg operations over video and audio
+- "Trim video/audio": a fragment by start/end (seconds or 00:01:30), the
+  container is kept and the frame size is not touched.
+- "Normalize volume": EBU R128 (loudnorm, −16 LUFS); the video stream is
+  copied without re-encoding, only the audio is re-encoded.
+- "Frames from video": one frame by timestamp (fast seek) or a series at
+  a chosen fps, PNG or JPG, into a dedicated folder.
+- "Slideshow to MP4": images + optional music track (picked by a new
+  file-picker field), per-slide duration, video fps and width — built via
+  the concat demuxer; the order of slides is the order of the list.
+- All four operations support cancellation like the other FFmpeg tools.
+
+### Added: Pandoc formats and documents to PDF via the typst module
+- Pandoc output adds LaTeX (.tex), reStructuredText (.rst) and MediaWiki
+  (.wiki); the same formats are accepted on input, so RST/LaTeX/MediaWiki
+  convert to DOCX, HTML and the rest immediately.
+- The main office gap closes: **documents to PDF**. A new downloadable
+  module "typst" (~23 MB, Apache-2.0) renders PDF from MD/DOCX/HTML/ODT/
+  EPUB via `pandoc --pdf-engine=typst` — no LaTeX installation needed.
+  Cyrillic works through the system fonts; typst installs by the same
+  "Install" button (or on demand from the tool screen).
+
+### Fixed
+- The "Height, px" field caption in "Resize images" showed the raw key
+  `opt.height` instead of the translated text.
+
+## 0.2.0 — Sprint 4 (installer)
 
 ### Fixed: the exe no longer crashes on start (the v0.1.0 regression)
 - Root cause: on a number of machines (Windows 11 24H2, .NET Framework 4.8)
