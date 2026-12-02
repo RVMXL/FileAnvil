@@ -445,6 +445,12 @@ main {
 .modules-list .m-status { font-size: 12px; font-weight: 700; white-space: nowrap; }
 .m-status.ok { color: var(--ok); }
 .m-status.warn { color: var(--warn); }
+.m-status.err { color: var(--danger); max-width: 260px; white-space: normal; line-height: 1.3; }
+/* прогресс установки прямо в строке модуля (Спринт 4: докачка по кнопке) */
+.m-bar { margin-top: 6px; display: flex; align-items: center; gap: 8px; }
+.m-bar .bar { flex: 1; height: 6px; margin: 0; }
+.m-bar-msg { font-size: 11px; color: var(--text-dim); max-width: 220px;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* --------------------------------- тосты ---------------------------------- */
 

@@ -140,6 +140,7 @@ class Api:
         self._window = None
         self._runs: Dict[str, dict] = {}
         self._settings = self._load_settings()
+        self._installing: set = set()   # модули, установка которых уже идёт
 
     # ------------------------------------------------------- окно и события -
 
@@ -254,9 +255,17 @@ class Api:
     # ------------------------------------------------- установка модулей ----
 
     def install_module(self, module: str, force: bool = False) -> Dict[str, object]:
-        """Запускает докачку модуля в фоне; прогресс — событиями module:*."""
+        """
+        Запускает докачку модуля в фоне; прогресс — событиями module:*.
+        Вызывается и из модального «нужен модуль», и по кнопке из менеджера
+        модулей (force=True — переустановка готового модуля, обновляет версию).
+        Повторный вызов для ставящегося модуля не плодит воркеры.
+        """
         if module not in MODULES:
             return {"started": False, "error": f"Неизвестный модуль: {module}"}
+        if module in self._installing:
+            return {"started": False, "already": True}
+        self._installing.add(module)
         threading.Thread(target=self._install_worker, args=(module, bool(force)),
                          name=f"install-{module}", daemon=True).start()
         return {"started": True}
@@ -282,6 +291,8 @@ class Api:
         except Exception as exc:
             log.exception("Установка модуля %s не удалась", module)
             self._emit({"type": "module:error", "module": module, "message": str(exc)})
+        finally:
+            self._installing.discard(module)
 
     # --------------------------------------------------------- операции -----
 

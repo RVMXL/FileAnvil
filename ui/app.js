@@ -49,6 +49,8 @@ const I18N = {
     "close": "Закрыть",
     "modulesManager": "Менеджер модулей",
     "modulesManagerHint": "Модули скачиваются в папку программы и работают офлайн. Повторная установка обновляет версию.",
+    "installAll": "Скачать недостающие",
+    "mFailed": "ошибка установки",
     "install": "Установить",
     "reinstall": "Переустановить",
     "mReady": "установлен",
@@ -158,6 +160,8 @@ const I18N = {
     "close": "Close",
     "modulesManager": "Module manager",
     "modulesManagerHint": "Modules are downloaded into the app folder and work offline. Reinstalling updates the version.",
+    "installAll": "Download all missing",
+    "mFailed": "installation failed",
     "install": "Install",
     "reinstall": "Reinstall",
     "mReady": "installed",
@@ -457,7 +461,8 @@ let activeTool = null;          // id открытого инструмента
 let toolFiles = [];             // [{path, name, size}]
 let activeRun = null;           // {run_id, tool, params}
 let pendingRun = null;          // параметры для авто-повтора после установки модуля
-let moduleInstalling = null;    // ключ модуля, ставящегося сейчас
+let moduleInstalling = null;    // ключ модуля, ставящегося сейчас из модального окна «нужен модуль»
+const moduleUiState = {};       // {key: {state: "installing"|"ok"|"error", percent, message}} — статус установки модуля (в т.ч. из менеджера)
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -937,7 +942,10 @@ function showModuleError(message) {
 
 function onModuleDone(module) {
   moduleInstalling = null;
-  closeModal();
+  moduleUiState[module] = { state: "ok" };
+  // Модальное «нужен модуль» закрываем (операция продолжится), менеджер
+  // модулей оставляем открытым — он сам покажет ✓ после refreshState.
+  if (!$("#modal-module").hidden) closeModal();
   toast(t("moduleDoneToast", { m: module }), "ok");
   refreshState().then(() => {
     renderModulesModalIfOpen();
@@ -951,33 +959,76 @@ function onModuleDone(module) {
 
 /* ------------------------- менеджер модулей ------------------------------ */
 
+function startModuleInstall(module, force) {
+  // Спринт 4: установка модуля по кнопке из менеджера (и переустановка
+  // готового модуля с force — версия обновляется). Установка идёт в фоне:
+  // менеджер можно закрыть, прогресс придёт при повторном открытии.
+  moduleUiState[module] = { state: "installing", percent: null, message: t("progressDownloading") };
+  renderModulesModal();
+  api.install_module(module, Boolean(force));
+}
+
 function renderModulesModal() {
   const list = $("#modules-list");
   list.innerHTML = "";
   const modules = (APP_STATE && APP_STATE.modules) || {};
+  let missing = 0;
   for (const key of Object.keys(modules)) {
     const m = modules[key];
+    const ui = moduleUiState[key] || {};
+    const installing = ui.state === "installing";
     const li = document.createElement("li");
-    const status = m.ready
-      ? `<span class="m-status ok">✓ ${t("mReady")}${m.version ? " · " + escapeHtml(m.version) : ""}</span>`
-      : (m.platform_supported
-          ? `<span class="m-status warn">⬇ ${t("mMissing")}</span>`
-          : `<span class="m-status warn">${t("mUnsupported")}</span>`);
+    li.dataset.module = key;
+    const sizeHint = m.ready && m.size_mb != null
+      ? t("mSize", { s: m.size_mb })
+      : "≈ " + (key === "ffmpeg" ? "90" : key === "pandoc" ? "35" : "9") + " MB";
+    const missingFiles = m.missing_files && m.missing_files.length && !installing
+      ? " · " + escapeHtml(m.missing_files.join(", ")) : "";
+    let status;
+    if (m.ready) {
+      status = `<span class="m-status ok">✓ ${t("mReady")}${m.version ? " · " + escapeHtml(m.version) : ""}</span>`;
+    } else if (m.platform_supported) {
+      status = ui.state === "error"
+        ? `<span class="m-status err">✕ ${t("mFailed")}: ${escapeHtml(ui.message || "")}</span>`
+        : `<span class="m-status warn">⬇ ${t("mMissing")}</span>`;
+      missing += 1;
+    } else {
+      status = `<span class="m-status warn">${t("mUnsupported")}</span>`;
+    }
+    const bar = installing
+      ? `<div class="m-bar"><div class="bar"><div class="bar-fill${ui.percent == null ? " indeterminate" : ""}"${ui.percent != null ? ` style="width:${Math.max(0, Math.min(100, ui.percent))}%"` : ""}></div></div><span class="m-bar-msg">${escapeHtml(ui.message || "")}</span></div>`
+      : "";
     li.innerHTML = `
       <div class="m-main">
         <div class="m-title">${escapeHtml(m.title)}</div>
-        <div class="m-sub">${m.ready && m.size_mb != null ? t("mSize", { s: m.size_mb }) : "≈ " + (key === "ffmpeg" ? "90" : key === "pandoc" ? "35" : "9") + " MB"}${m.missing_files && m.missing_files.length ? " · " + escapeHtml(m.missing_files.join(", ")) : ""}</div>
+        <div class="m-sub">${sizeHint}${missingFiles}</div>
+        ${bar}
       </div>
-      ${status}
-      <button type="button" class="btn ghost sm" data-module="${key}">${m.ready ? t("reinstall") : t("install")}</button>`;
-    li.querySelector("button").addEventListener("click", (e) => {
-      const mod = e.currentTarget.dataset.module;
-      e.currentTarget.disabled = true;
-      e.currentTarget.textContent = "…";
-      api.install_module(mod);
-    });
+      ${installing ? "" : status}
+      <button type="button" class="btn ghost sm" data-module="${key}" ${installing || !m.platform_supported ? "disabled" : ""}>${m.ready ? t("reinstall") : t("install")}</button>`;
+    if (!installing && m.platform_supported) {
+      li.querySelector("button").addEventListener("click", (e) => {
+        const mod = e.currentTarget.dataset.module;
+        startModuleInstall(mod, Boolean(modules[mod] && modules[mod].ready));
+      });
+    }
     list.appendChild(li);
   }
+  const allBtn = $("#modules-install-all-btn");
+  allBtn.hidden = missing === 0;
+  allBtn.disabled = Object.values(moduleUiState).some((s) => s && s.state === "installing");
+}
+
+function installAllMissing() {
+  const modules = (APP_STATE && APP_STATE.modules) || {};
+  for (const [key, m] of Object.entries(modules)) {
+    if (!m.ready && m.platform_supported &&
+        (!moduleUiState[key] || moduleUiState[key].state !== "installing")) {
+      moduleUiState[key] = { state: "installing", percent: null, message: t("progressDownloading") };
+      api.install_module(key, false);
+    }
+  }
+  renderModulesModal();
 }
 
 function renderModulesModalIfOpen() {
@@ -1019,20 +1070,30 @@ window.__faDispatch = function (ev) {
     case "module:needed":
       if (activeRun && ev.run_id === activeRun.run_id) showModuleNeeded(ev);
       break;
-    case "module:progress":
+    case "module:progress": {
+      // прогресс установки модуля — где бы он ни был запущен (модальное
+      // «нужен модуль» или менеджер модулей): пишем в moduleUiState и
+      // обновляем ту поверхность, которая сейчас открыта
+      const st = moduleUiState[ev.module] || (moduleUiState[ev.module] = {});
+      st.state = "installing";
+      st.percent = ev.percent;
+      st.message = ev.message;
       if (!$("#modal-module").hidden) setModuleBar(ev.percent, ev.message);
+      else renderModulesModalIfOpen();
       break;
+    }
     case "module:done":
       onModuleDone(ev.module);
       break;
-    case "module:error":
-      if (!$("#modal-module").hidden) {
-        showModuleError(ev.message);
-      } else {
-        moduleInstalling = null;
-      }
+    case "module:error": {
+      const st = moduleUiState[ev.module] || (moduleUiState[ev.module] = {});
+      st.state = "error";
+      st.message = ev.message;
+      if (!$("#modal-module").hidden) showModuleError(ev.message);
+      else renderModulesModalIfOpen();     // строка снова с кнопкой + статус ошибки
       toast(t("moduleErrorToast", { m: ev.module, e: ev.message }), "error");
       break;
+    }
   }
 };
 
@@ -1067,6 +1128,7 @@ function bindEvents() {
 
   $("#modules-btn").addEventListener("click", () => { renderModulesModal(); openModal("modal-modules"); });
   $("#modules-close-btn").addEventListener("click", closeModal);
+  $("#modules-install-all-btn").addEventListener("click", installAllMissing);
   $("#module-install-btn").addEventListener("click", onModuleInstallClick);
   $("#module-cancel-btn").addEventListener("click", () => {
     pendingRun = null;
