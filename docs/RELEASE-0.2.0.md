@@ -21,16 +21,6 @@ proper Windows installer instead of the portable zip.
   optional desktop icon, full uninstall and a bilingual wizard (EN/RU by the
   system locale). The installer detects the WebView2 Runtime and offers to
   install it on the fly.
-- **CI gates so this never repeats.** `release.yml` runs `FileAnvil.exe
-  smoke` — a headless check of the GUI stack (pywebview + pythonnet/WinForms,
-  no window) on the frozen exe before packaging — plus version gates
-  (config == tag, a CHANGELOG section exists). A build whose GUI stack
-  crashes can no longer reach the release.
-- **Repository layout.** All Python modules moved into the `app/` package;
-  the root keeps the `main.py` entry point and documentation. The commands
-  (`python main.py gui/status/demo/ocr/…`) are unchanged.
-- Release notes became per-version files in `docs/` (English body + Russian
-  version), same scheme as WARPScoutGUI.
 
 ## Download
 

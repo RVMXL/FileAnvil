@@ -108,7 +108,9 @@ no external requests, no web fonts — the interface works fully offline.
   downloaded yet, a *"Download automatically?"* modal appears with the size;
   after the download (with percent progress) the operation **continues by
   itself** — no need to re-pick the files. Modules can also be managed from
-  the "Modules" tile in the header.
+  the "Modules" tile in the header: every missing module installs by its
+  own "Install" button (with per-row progress), plus "Download all missing"
+  and "Reinstall" buttons.
 - **Themes and languages**: light/dark theme and RU/EN are remembered
   (portable `settings.json` next to the program).
 - **Bridge** (`bridge.py`): every operation runs in a background thread;

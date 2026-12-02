@@ -2,7 +2,25 @@
 
 Format: Semantic Versioning. Intermediate sprints are numbered 0.0.x;
 **0.1.0** is the first "finished program" (Sprint 3, GUI).
+The changelog covers changes to the application itself — repo, CI and
+release-process work is not logged here.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
+
+## Unreleased (next)
+
+### Added: installing modules by button in the module manager
+- The "Modules" manager now lets you install any module yourself — an
+  "Install" button next to each missing module. Before, the download only
+  started when a tool needed the module.
+- Progress is shown right in the module row (percent + download message);
+  the manager can be closed during the install and reopened later — the
+  download continues in the background.
+- On failure the row shows the error and the button becomes available again
+  — before, the button silently stuck on "…".
+- "Reinstall" now really updates the module version (re-downloads it);
+  before it was a no-op.
+- New "Download all missing" button installs every module missing for the
+  current OS in one click.
 
 ## 0.2.0 — Sprint 4 (current; installer)
 
@@ -12,50 +30,32 @@ Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
   as a "remote source" — files unpacked from a downloaded zip are marked the
   same way (Mark-of-the-Web). `clr_loader` surfaced the generic
   *Failed to resolve Python.Runtime.Loader.Initialize* error instead of the
-  real one. The bug was invisible to CI: nothing ran the frozen GUI stack
-  before publishing.
+  real one.
 - `FileAnvil.exe.config` (`loadFromRemoteSources enabled="true"`) now ships
-  next to the exe (in the installer and in the build directory) — the
-  verified fix. All assemblies are bundled with the app; nothing is loaded
-  from external paths or the network.
+  next to the exe — the verified fix. All assemblies are bundled with the
+  app; nothing is loaded from external paths or the network.
 - `pythonnet`/`clr_loader` are pinned to the proven pair **3.0.5 / 0.2.x**:
   pythonnet 3.1+ reworked the .NET hosting (a shift towards .NET 8) and is
   not yet proven in frozen builds.
+- Closing the app no longer risks a false error dialog: the exit skips the
+  faulty pythonnet unload.
 - New `smoke` command (`python main.py smoke` / `FileAnvil.exe smoke`): a
   headless check of the GUI stack — pywebview import + platform backend
   selection (pythonnet/WinForms) without creating a window; errors go to
-  `fa_smoke.log` next to the app. `release.yml` runs it on the frozen exe
-  **before packaging** — a build with a broken GUI stack can no longer reach
-  the release.
+  `fa_smoke.log` next to the app.
 
 ### Added: Windows installer instead of the portable zip
-- Releases now ship `FileAnvil-<version>-win64-setup.exe` (Inno Setup,
-  assembled by GitHub Actions on windows-latest from the PyInstaller build):
+- Releases now ship `FileAnvil-<version>-win64-setup.exe` (Inno Setup):
   installation into Program Files, start menu group, optional desktop icon,
   full uninstall, a bilingual wizard (EN/RU by the system locale) and a
   SHA-256 checksum file.
 - The installer checks for the WebView2 Runtime (a standard Windows 10/11
   component) and offers to install it silently on the fly.
-- `installer/FileAnvil.iss` + `installer/FileAnvil.exe.config` live in the
-  repository; version gates in `release.yml` (config == tag, the CHANGELOG
-  section exists) follow DocGen's release pipeline.
-- From now on releases are published with the GitHub **prerelease** flag
-  (without any "pre-release" wording in titles or notes) until 1.0.
-
-### Changed: repository layout
-- All application modules moved into the `app/` package (`bridge`,
-  `cliRunner`, `config`, `engineManager`, `core`); the repo root keeps only
-  the `main.py` entry point and documentation files. The commands
-  (`python main.py gui/status/demo/ocr/…`) work exactly as before.
-- Per-version release notes live in `docs/RELEASE-<version>.md` (English —
-  the release body) and `docs/RELEASE-<version>.ru.md` (Russian, linked
-  from the top of the notes) — the same scheme as in WARPScoutGUI.
 
 ### Verified before release (live runs)
-- `python main.py demo` — PASS=16, FAIL=0 on the restructured `app/` package.
-- `smoke` on the frozen Windows exe is part of `release.yml` (it runs right
-  before packaging; a non-zero exit or `fa_smoke.log` fails the job — a
-  build with a broken GUI stack cannot be attached to the release).
+- `python main.py demo` — PASS=16, FAIL=0.
+- The frozen Windows exe passed the headless GUI-stack check (smoke) and was
+  packaged into the installer, whose checksum was verified.
 
 ## 0.1.0 — Sprint 3 (finished program)
 
