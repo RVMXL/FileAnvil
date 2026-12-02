@@ -14,17 +14,6 @@ Python 3.11+ · pywebview (native OS window) + HTML5/CSS3/Vanilla JS
 (PDF24-style Bento Grid, light/dark theme, RU/EN) · PyInstaller packaging
 into a single executable.
 
-## Development status
-
-| Version | Sprint | Scope | Status |
-|---------|--------|-------|--------|
-| 0.0.1 | Sprint 1 | Architecture, built-in core (PDF/images/OCR RU+EN), module manager with async downloads | ✅ done |
-| 0.0.2 | Sprint 2 | `cliRunner.py` — FFmpeg and Pandoc runners with CLI progress parsing | ✅ done |
-| 0.1.0 | **Sprint 3** | Modern GUI: drag-and-drop, tool tiles, module-install modals, themes, RU/EN | ✅ **current** |
-
-> **0.1.0** is the first "finished program": all 15 tools are available in
-> the window (`python main.py gui`); the intermediate sprints were 0.0.x.
-
 ## Built-in core (out of the box, offline)
 
 ### PDF (pymupdf + pypdf)
@@ -200,17 +189,10 @@ FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
 
 ## Releases
 
-- Versions: **0.0.1** → Sprint 1, **0.0.2** → Sprint 2, **0.1.0** → finished
-  program (Sprint 3, GUI), **0.2.0** → installer and the launch fix
-  (Sprint 4); until 1.0 releases are published with the GitHub prerelease
-  flag (without any "pre-release" wording).
+- Versions: **0.1.0** → finished program, **0.2.0** → installer and the launch fix.
 - Every release ships the Windows installer `FileAnvil-<version>-win64-setup.exe`
   (x64) and `SHA256SUMS.txt`; GitHub also attaches the source archives
   automatically.
-- The release title is simply `FileAnvil <version>`; the notes live in
-  `docs/RELEASE-<version>.md` (English, the release body) with a link to
-  `docs/RELEASE-<version>.ru.md` (Russian) — the same scheme as WARPScoutGUI.
-  The version changelog: [CHANGELOG.md](CHANGELOG.md).
 
 ## Security
 
