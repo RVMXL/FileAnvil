@@ -219,7 +219,7 @@ FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
 
 ## Releases
 
-- Versions: **0.1.0** → finished program, **0.2.0** → installer and the launch fix.
+- Versions: **0.1.0** → finished program, **0.2.0** → installer and the launch fix, **0.3.0** → conversion extensions (books to PDF, tables, subtitles, typst).
 - Every release ships the Windows installer `FileAnvil-<version>-win64-setup.exe`
   (x64) and `SHA256SUMS.txt`; GitHub also attaches the source archives
   automatically.
