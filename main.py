@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-main.py — точка входа FileAnvil (v0.3.1, Спринт 5: расширение конвертаций,
-исправления интерфейса).
+main.py — точка входа FileAnvil (v0.3.2, Спринт 5: расширение конвертаций,
+исправления запуска).
 
 Графический интерфейс (HTML/CSS/JS в ./ui, окно pywebview, мост bridge.Api):
 
@@ -103,12 +103,31 @@ def cmd_gui(_args) -> int:
 
     from app.bridge import Api
     api = Api()
+
+    # 0.3.2: фон окна до первой отрисовки. WebView2 рисует белый фон, пока
+    # не загрузится страница со своим фоном, — при тёмной теме он был виден
+    # как короткая белая вспышка перед тёмным интерфейсом. Тему читаем
+    # синхронно из settings.json (та же величина, что пишет save_settings);
+    # значения совпадают с --bg в ui/styles.css. При самом первом запуске
+    # (настроек ещё нет) остаётся светлый фон — светлая тема и есть значение
+    # по умолчанию.
+    bg = "#f2f4f7"
+    try:
+        if config.SETTINGS_PATH.is_file():
+            _t = json.loads(
+                config.SETTINGS_PATH.read_text(encoding="utf-8")).get("theme")
+            if _t == "dark":
+                bg = "#12151b"
+    except (OSError, ValueError):
+        pass  # настройки не читаются — остаётся светлый фон по умолчанию
+
     window = webview.create_window(
         f"{config.APP_NAME} {config.APP_VERSION}",
         str(config.UI_DIR / "index.html"),
         js_api=api,
         width=1180, height=780,
         min_size=(920, 600),
+        background_color=bg,
     )
     api.set_window(window)
     log.info("Запуск GUI: %s %s (pywebview)", config.APP_NAME, config.APP_VERSION)
@@ -131,7 +150,8 @@ def cmd_version(_args) -> int:
           "0.1.0 -> готовая программа (Спринт 3, GUI), "
           "0.2.0 -> установщик и исправление запуска (Спринт 4), "
           "0.3.0 -> расширение конвертаций (Спринт 5), "
-          "0.3.1 -> исправления интерфейса (Спринт 5).")
+          "0.3.1 -> исправления интерфейса (Спринт 5), "
+          "0.3.2 -> исправления запуска (Спринт 5).")
     return 0
 
 

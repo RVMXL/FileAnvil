@@ -50,7 +50,7 @@ from typing import Callable, Dict, List, Optional, Sequence, Union
 
 from . import config
 from .core.coreConverter import NeedsModuleError, _raise_needs_module
-from .engineManager import engine_manager
+from .engineManager import CREATE_NO_WINDOW, engine_manager
 
 log = logging.getLogger("cliRunner")
 
@@ -160,7 +160,8 @@ def probe_media(src: PathLike, timeout: float = 20.0) -> Dict[str, object]:
            "-show_format", "-show_streams", str(src)]
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True,
-                              timeout=timeout)
+                              timeout=timeout,
+                              creationflags=CREATE_NO_WINDOW)
     except subprocess.TimeoutExpired as exc:
         raise CliError(f"ffprobe не ответил за {timeout:g} с") from exc
     if proc.returncode != 0:
@@ -234,7 +235,8 @@ def run_ffmpeg(args: Sequence[str], duration: Optional[float] = None,
     log.info("FFmpeg: %s", " ".join(cmd))
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             text=True, encoding="utf-8", errors="replace",
-                            cwd=str(config.BASE_DIR))
+                            cwd=str(config.BASE_DIR),
+                            creationflags=CREATE_NO_WINDOW)
 
     stderr_lines: List[str] = []
 
@@ -351,7 +353,8 @@ def run_pandoc(args: Sequence[str], progress_cb: Optional[ProgressCb] = None,
     proc = subprocess.Popen(cmd, stdout=subprocess.DEVNULL,
                             stderr=subprocess.PIPE, text=True,
                             encoding="utf-8", errors="replace",
-                            cwd=str(config.BASE_DIR), env=_engine_env())
+                            cwd=str(config.BASE_DIR), env=_engine_env(),
+                            creationflags=CREATE_NO_WINDOW)
 
     stderr_lines: List[str] = []
 

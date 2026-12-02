@@ -2,7 +2,7 @@
 
 [Русский](https://github.com/RVMXL/FileAnvil/blob/main/docs/RELEASE-0.3.1.ru.md) | English
 
-FileAnvil 0.3.1 is a patch release: two fixes reported on 0.3.0, no new
+FileAnvil 0.3.1 is a patch release: two interface fixes, no new
 features.
 
 ## What changed

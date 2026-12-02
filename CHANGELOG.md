@@ -4,11 +4,33 @@ Format: Semantic Versioning. Intermediate sprints are numbered 0.0.x;
 **0.1.0** is the first "finished program" (Sprint 3, GUI).
 The changelog covers changes to the application itself — repo, CI and
 release-process work is not logged here.
-Fix batches found after a release go out immediately as a patch version
+Fixes after a release go out immediately as the next patch version
 (0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.3.1 — Sprint 5 (current; bug fixes)
+## 0.3.2 — Sprint 5 (current; start-up fixes)
+
+### Fixed: dark theme starts dark from the very first pixel
+- A plain white background was still visible for a fraction of a second
+  before the dark interface appeared: WebView2 paints white until the
+  page's own background arrives. The window is now created with
+  `background_color` taken from the saved theme in `settings.json` (read
+  synchronously before the window is created), so the pre-paint background
+  matches the interface — dark theme starts dark, no flash.
+- The colors mirror `--bg` in `ui/styles.css` (#12151b dark, #f2f4f7
+  light); on the very first run (nothing saved yet) the light default is
+  used, same as before.
+
+### Fixed: no console windows flash at start
+- FFmpeg/Pandoc/typst are console programs: in the windowed build
+  (PyInstaller `console=False`) Windows still showed a console window for
+  a fraction of a second for each launched engine — the start-up module
+  check probes every installed module, so two flashes were visible with
+  two modules installed, and a conversion flashed one more.
+- Every child process is now started with `CREATE_NO_WINDOW`: module
+  checks and conversions run without any console windows appearing.
+
+## 0.3.1 — Sprint 5 (bug fixes)
 
 ### Fixed: no more light-theme flash on start
 - The app now starts directly in the saved theme (dark users no longer see a

@@ -41,6 +41,14 @@ from . import config
 
 log = logging.getLogger("engineManager")
 
+# 0.3.2: FFmpeg/Pandoc/typst — консольные программы. В оконной сборке
+# (PyInstaller console=False) Windows при каждом запуске такого процесса
+# на миг показывает чёрное окно консоли: проверка модулей при старте
+# опрашивает каждый установленный движок, и вспышек было по числу модулей.
+# CREATE_NO_WINDOW прячет консоль дочернего процесса; на POSIX атрибута
+# нет, остаётся 0 (передача creationflags=0 безопасна).
+CREATE_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
 ProgressCb = Callable[["DownloadTask"], None]
 
 # --------------------------------------------------------------- платформа --
@@ -585,7 +593,8 @@ class EngineManager:
         flag = "--version" if key in {"pandoc", "typst"} else "-version"
         try:
             proc = subprocess.run([str(path), flag], capture_output=True,
-                                  text=True, timeout=timeout)
+                                  text=True, timeout=timeout,
+                                  creationflags=CREATE_NO_WINDOW)
             version = (proc.stdout or proc.stderr).strip().splitlines()
             version = version[0] if version else None
             # Строка версии попадает в менеджер модулей. У FFmpeg первая строка
