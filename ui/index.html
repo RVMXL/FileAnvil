@@ -6,6 +6,19 @@
 <title>FileAnvil</title>
 <link rel="stylesheet" href="styles.css">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23e8590c' d='M3 7h12l3 3H9L3 7zm2 5h16l-2 4h-5l1 5h-4l1-5H7l-2-4z'/%3E%3C/svg%3E">
+<script>
+/* Тема до первой отрисовки (0.3.0): app.js применяет сохранённую тему при
+   загрузке, но и его атрибут на <html> здесь ставится сразу — страница не
+   успевает мигнуть светлой темой до выполнения скриптов. Если localStorage
+   недоступен (первый запуск/приватный режим), остаётся светлая по умолчанию,
+   а сохранённая придёт из моста (get_state) как раньше. */
+try {
+  var __faTheme = localStorage.getItem("fa-theme");
+  if (__faTheme === "dark" || __faTheme === "light") {
+    document.documentElement.dataset.theme = __faTheme;
+  }
+} catch (e) { /* хранилище недоступно — тема придёт из моста */ }
+</script>
 </head>
 <body>
 

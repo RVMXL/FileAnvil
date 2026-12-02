@@ -588,6 +588,14 @@ class EngineManager:
                                   text=True, timeout=timeout)
             version = (proc.stdout or proc.stderr).strip().splitlines()
             version = version[0] if version else None
+            # Строка версии попадает в менеджер модулей. У FFmpeg первая строка
+            # длинная: «ffmpeg version … Copyright (c) …» — отрезаем хвост с
+            # копирайтом и ограничиваем длину, чтобы статус помещался в строку
+            # модуля (0.3.0: длинная версия FFmpeg распирала менеджер).
+            if version:
+                version = version.split("Copyright")[0].rstrip(" ·-,(")
+                if len(version) > 64:
+                    version = version[:63].rstrip() + "…"
         except Exception as exc:
             log.warning("Не удалось определить версию %s: %s", key, exc)
             version = None

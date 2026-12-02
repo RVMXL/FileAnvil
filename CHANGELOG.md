@@ -6,6 +6,30 @@ The changelog covers changes to the application itself — repo, CI and
 release-process work is not logged here.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## Unreleased (next)
+
+### Fixed: no more light-theme flash on start
+- The app now starts directly in the saved theme (dark users no longer see a
+  white window for a couple of seconds). Two changes: pywebview ran with its
+  default private mode, so the WebView2 profile lived in memory and
+  localStorage was empty on every start — the theme only arrived from the
+  Python side together with `get_state`, after the interface was already
+  rendered. The window now runs with a persistent profile
+  (`private_mode=False`), and `index.html` applies the saved theme from
+  localStorage before the first paint.
+- On the very first run (nothing saved yet) the theme still comes from the
+  bridge as before.
+
+### Fixed: the module manager no longer breaks on a long version string
+- The first line of `ffmpeg -version` includes the build info and copyright
+  ("… Copyright (c) 2000-2026 the FFmpeg developers"). It was shown as is:
+  the nowrap status line overflowed the manager window (a horizontal
+  scrollbar appeared) and squeezed the module title into a narrow column.
+  The version string is now trimmed at the source (copyright tail cut off,
+  length capped) and the status text wraps — an arbitrarily long string
+  just takes extra lines inside its row.
+- The manager window hides horizontal overflow, so no scrollbar in any case.
+
 ## 0.3.0 — Sprint 5 (current; new conversions)
 
 ### Added: installing modules by button in the module manager

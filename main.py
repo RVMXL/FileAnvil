@@ -111,7 +111,13 @@ def cmd_gui(_args) -> int:
     )
     api.set_window(window)
     log.info("Запуск GUI: %s %s (pywebview)", config.APP_NAME, config.APP_VERSION)
-    webview.start(debug=False)          # debug=True открывает инструменты разработчика
+    # private_mode=False: постоянный профиль WebView2 (по умолчанию pywebview
+    # держит профиль в памяти). Без этого localStorage пуст при каждом запуске,
+    # тема/язык приходят только из моста (get_state) через пару секунд после
+    # отрисовки — интерфейс «вспыхивает» светлой темой у пользователей тёмной
+    # (0.3.0). Профиль pywebview кладёт в свой каталог в %APPDATA% — место
+    # выбирает сам, Program Files при установке не задействуется.
+    webview.start(debug=False, private_mode=False)
     # Окно закрыто: выходим сразу, минуя atexit. Выгрузка pythonnet
     # (Python.Runtime.Loader.Shutdown) в замороженной сборке может упасть
     # уже после успешной работы и показать ложный диалог ошибки при выходе.
