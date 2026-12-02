@@ -4,9 +4,11 @@ Format: Semantic Versioning. Intermediate sprints are numbered 0.0.x;
 **0.1.0** is the first "finished program" (Sprint 3, GUI).
 The changelog covers changes to the application itself — repo, CI and
 release-process work is not logged here.
+Fix batches found after a release go out immediately as a patch version
+(0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## Unreleased (next)
+## 0.3.1 — Sprint 5 (current; bug fixes)
 
 ### Fixed: no more light-theme flash on start
 - The app now starts directly in the saved theme (dark users no longer see a
@@ -30,7 +32,7 @@ Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
   just takes extra lines inside its row.
 - The manager window hides horizontal overflow, so no scrollbar in any case.
 
-## 0.3.0 — Sprint 5 (current; new conversions)
+## 0.3.0 — Sprint 5 (new conversions)
 
 ### Added: installing modules by button in the module manager
 - The "Modules" manager now lets you install any module yourself — an
