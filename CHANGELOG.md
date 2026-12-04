@@ -8,7 +8,46 @@ Fixes after a release go out immediately as the next patch version
 (0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.3.2 — Sprint 5 (current; start-up fixes)
+## 0.3.3 — Sprint 5 (current; drag&drop, result opening, PDF input)
+
+### Fixed: dragging files from Explorer into the window
+- Dropping a file onto the window ended with the message "Could not get the
+  path of «file»": WebView2 does not expose real file paths to the page's
+  JavaScript, so the interface only saw the file name. pywebview does
+  deliver the real paths — but only when the Python side is subscribed to
+  the 'drop' event through its DOM API. The app now registers that
+  subscription on window load (document.body) and forwards the received
+  paths to the interface, so dragging works in the packaged app the same
+  way as the "Choose files" dialog: the file lands in the open tool, or on
+  the home screen the suitable tools are suggested by extension.
+- Dropping a file past the accept zones no longer makes WebView2 open that
+  file in the window: the default action is suppressed document-wide, and
+  the drop subscription on body still receives the paths (events bubble
+  up), so a drop anywhere in the window behaves like a drop on the zone.
+
+### Fixed: "Open" on a result no longer stays silent
+- Clicking "Open" on a result did nothing in two cases: when the file was
+  no longer present at the shown path, and when Windows had no program
+  associated with the extension (ShellExecute refuses) — both failures
+  returned a quiet False to an interface that ignored it. The interface
+  now shows an explicit error message in both cases. Python also retries:
+  without an association it opens the "Open with" dialog, and if even that
+  fails, it reveals the file in its folder; the same message covers
+  "Folder" when the folder is missing.
+
+### Added: PDF as an input of document conversion
+- "Convert document" now accepts PDF. Pandoc does not read PDF, so the
+  text layer is extracted by the built-in PyMuPDF: DOCX, TXT and MD are
+  built directly (no module downloads needed), while the remaining targets
+  (HTML, EPUB, RTF, ODT, LaTeX, reST, MediaWiki, and PDF via the typst
+  engine) go through Pandoc from an escaped intermediate markdown — the
+  markup characters from the extracted text ("# 3", "- 5", asterisks)
+  stay literal text. A scanned PDF (no text layer) produces a clear
+  message suggesting OCR instead of a broken document.
+- A PDF dropped onto the home screen now suggests "Convert document"
+  first, and the tool's file dialog includes PDF files.
+
+## 0.3.2 — Sprint 5 (start-up fixes)
 
 ### Fixed: dark theme starts dark from the very first pixel
 - A plain white background was still visible for a fraction of a second

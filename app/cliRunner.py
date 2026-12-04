@@ -40,6 +40,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -803,9 +804,11 @@ def make_slideshow(sources: Sequence[PathLike], out_path: Optional[PathLike] = N
 # Спринт 5 (0.3.0): вход расширен LaTeX (.tex), reStructuredText (.rst) и
 # MediaWiki (.wiki/.mediawiki); выход — тем же форматом плюс «pdf»
 # (рендер через движок typst, см. convert_document).
+# 0.3.3: вход принят и .pdf — Pandoc его не читает, поэтому в
+# convert_document есть собственный маршрут (текстовый слой PyMuPDF).
 DOC_INPUT_EXTS = {".md", ".markdown", ".docx", ".html", ".htm", ".epub",
                   ".txt", ".odt", ".csv", ".tsv", ".json",
-                  ".tex", ".latex", ".rst", ".wiki", ".mediawiki"}
+                  ".tex", ".latex", ".rst", ".wiki", ".mediawiki", ".pdf"}
 DOC_OUTPUT = {"docx", "html", "md", "epub", "txt", "rtf", "odt",
               "latex", "rst", "mediawiki", "pdf"}
 
@@ -839,6 +842,11 @@ def convert_document(src: PathLike, target: str = "docx",
 
     При отсутствии Pandoc — NeedsModuleError для модального окна.
     Возвращает {'path', 'in_mb', 'out_mb', 'seconds', 'target'}.
+
+    0.3.3: PDF на входе — собственный маршрут (см. _convert_pdf_document):
+    Pandoc не читает PDF, текст берется текстовым слоем PyMuPDF; docx/txt/md
+    строятся напрямую (Pandoc не нужен), остальные форматы — Pandoc из
+    промежуточного markdown с экранированной разметкой.
     """
     target = str(target).lower().strip(".")
     if target not in DOC_OUTPUT:
@@ -850,14 +858,22 @@ def convert_document(src: PathLike, target: str = "docx",
     if src_path.suffix.lower() not in DOC_INPUT_EXTS:
         raise ValueError(f"Pandoc не читает файлы «{src_path.suffix}». "
                          f"Входные форматы: {', '.join(sorted(DOC_INPUT_EXTS))}")
-    if not engine_manager.is_ready("pandoc"):
-        _raise_needs_module("pandoc")
-    if target == "pdf" and not engine_manager.is_ready("typst"):
-        _raise_needs_module("typst")
 
     suffix = "pdf" if target == "pdf" else target
     out = Path(out_path) if out_path else src_path.with_suffix(f".{suffix}")
     out.parent.mkdir(parents=True, exist_ok=True)
+
+    # 0.3.3: PDF — свой маршрут, Pandoc для docx/txt/md из него не нужен:
+    # проверки модулей внутри _convert_pdf_document (по цели).
+    if src_path.suffix.lower() == ".pdf":
+        return _convert_pdf_document(src_path, target, out,
+                                     progress_cb=progress_cb,
+                                     cancel_event=cancel_event)
+
+    if not engine_manager.is_ready("pandoc"):
+        _raise_needs_module("pandoc")
+    if target == "pdf" and not engine_manager.is_ready("typst"):
+        _raise_needs_module("typst")
 
     args = [str(src_path), "-o", str(out)]
     if target == "html":
@@ -875,3 +891,88 @@ def convert_document(src: PathLike, target: str = "docx",
              src_path.name, suffix, in_mb, out_mb, seconds)
     return {"path": str(out), "in_mb": round(in_mb, 2), "out_mb": round(out_mb, 2),
             "seconds": seconds, "target": suffix}
+
+
+# ------------------------------------------------- PDF на входе (0.3.3) ----
+
+# Текст PDF полон символов разметки Markdown; чтобы Pandoc не превратил
+# «# 3», «- 5» или «*два слова*» из извлечённого текста в заголовки, списки
+# и акценты, всё активное экранируется перед промежуточным .md.
+_MD_ESCAPE_RE = re.compile(r"([\\`*_{}\[\]()#+\-.!|>~])")
+
+
+def _md_escape(text: str) -> str:
+    return _MD_ESCAPE_RE.sub(r"\\\1", text)
+
+
+def _pdf_pages_text(src_path: Path) -> List[str]:
+    """Текст каждой страницы PDF через встроенный PyMuPDF (текстовый слой)."""
+    import fitz                                   # PyMuPDF — ядро Спринта 1
+
+    pages: List[str] = []
+    with fitz.open(src_path) as doc:
+        for page in doc:
+            pages.append(page.get_text("text").strip("\n"))
+    return pages
+
+
+def _convert_pdf_document(src_path: Path, target: str, out: Path,
+                          progress_cb: Optional[ProgressCb] = None,
+                          cancel_event: Optional[threading.Event] = None,
+                          ) -> Dict[str, object]:
+    """
+    PDF -> документ (0.3.3). Pandoc читать PDF не умеет, поэтому текст
+    извлекается встроенным PyMuPDF (текстовый слой; для сканов нужен OCR):
+
+      * docx  — python-docx, построчно, с заголовками страниц (как в OCR);
+      * txt/md — прямой вывод текста (Pandoc тоже не нужен);
+      * остальные (html, epub, rtf, odt, latex, rst, mediawiki, pdf) —
+        Pandoc из промежуточного .md с экранированной разметкой; для цели
+        «pdf» требуется движок typst.
+    """
+    pages = _pdf_pages_text(src_path)
+    if not any(p.strip() for p in pages):
+        raise CliError("В PDF нет текстового слоя — похоже, это скан. "
+                       "Воспользуйтесь OCR («Распознать текст»): он создаст "
+                       "docx/txt из отсканированных страниц.")
+
+    started = time.monotonic()
+    if target == "docx":
+        from docx import Document
+        document = Document()
+        for index, text in enumerate(pages):
+            if len(pages) > 1:
+                document.add_heading(f"Страница {index + 1}", level=2)
+            for line in text.splitlines():
+                document.add_paragraph(line)
+        document.save(str(out))
+    elif target in {"txt", "md"}:
+        out.write_text("\n\n".join(t for t in pages if t.strip()),
+                       encoding="utf-8")
+    else:
+        if not engine_manager.is_ready("pandoc"):
+            _raise_needs_module("pandoc")
+        if target == "pdf" and not engine_manager.is_ready("typst"):
+            _raise_needs_module("typst")
+        with tempfile.TemporaryDirectory(prefix="fa_pdf_doc_") as tmp:
+            interim = Path(tmp) / (src_path.stem + ".md")
+            interim.write_text(
+                "\n\n".join(
+                    "\n\n".join(_md_escape(line) for line in page.splitlines())
+                    for page in pages if page.strip()),
+                encoding="utf-8")
+            args = [str(interim), "-o", str(out)]
+            if target == "html":
+                args.append("--standalone")
+            elif target == "pdf":
+                args += ["--pdf-engine", "typst"]
+            run_pandoc(args, progress_cb=progress_cb,
+                       cancel_event=cancel_event)
+
+    in_mb = src_path.stat().st_size / 1e6
+    out_mb = out.stat().st_size / 1e6
+    seconds = round(time.monotonic() - started, 1)
+    log.info("Документ %s (PDF) -> %s: %.1f МБ -> %.1f МБ, %.1f с",
+             src_path.name, target, in_mb, out_mb, seconds)
+    return {"path": str(out), "in_mb": round(in_mb, 2),
+            "out_mb": round(out_mb, 2), "seconds": seconds, "target": target}

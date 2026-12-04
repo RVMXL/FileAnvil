@@ -93,7 +93,9 @@ PDF_EXTS = {".pdf"}
 MEDIA_EXTS = {".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv",
               ".ts", ".m4v", ".mp3", ".m4a", ".wav", ".ogg", ".flac",
               ".aac", ".opus", ".wma"}
-DOC_EXTS = set(DOC_INPUT_EXTS)
+# 0.3.3: PDF тоже на входе «Конвертации документов» — собственный маршрут
+# в cliRunner.convert_document (текстовый слой PyMuPDF, Pandoc PDF не читает).
+DOC_EXTS = set(DOC_INPUT_EXTS) | {".pdf"}
 BOOKS_EXTS = {".epub", ".xps", ".oxps", ".fb2", ".cbz", ".cbr", ".svg"}
 TABLE_EXTS = {".xlsx", ".csv", ".tsv", ".json"}
 SUBS_EXTS = {".srt", ".vtt", ".sbv"}
@@ -120,7 +122,7 @@ DIALOG_FILTERS: Dict[str, List[str]] = {
     "media": ["Media (*.mp4;*.mkv;*.webm;*.avi;*.mov;*.flv;*.wmv;*.ts;*.m4v;"
               "*.mp3;*.m4a;*.wav;*.ogg;*.flac;*.aac;*.opus;*.wma)",
               "All files (*.*)"],
-    "docs": ["Documents (*.md;*.markdown;*.docx;*.html;*.htm;*.epub;*.txt;"
+    "docs": ["Documents (*.md;*.markdown;*.docx;*.html;*.htm;*.epub;*.pdf;*.txt;"
              "*.odt;*.csv;*.tsv;*.json;*.tex;*.latex;*.rst;*.wiki;*.mediawiki)",
              "All files (*.*)"],
     "books": ["Books and documents (*.epub;*.xps;*.oxps;*.fb2;*.cbz;*.cbr;*.svg)",
@@ -251,13 +253,27 @@ class Api:
         """Открывает файл средством ОС; reveal=True — показать в проводнике."""
         target = Path(path)
         if not target.exists():
+            # Раньше False молча уходил в интерфейс и кнопка выглядела
+            # «нерабочей» (0.3.3: интерфейс показывает сообщение).
+            log.warning("open_path: файл/папка не найдены: %s", target)
             return False
         try:
             if PLATFORM == "windows":
                 if reveal:
                     subprocess.Popen(["explorer", "/select,", str(target)])
                 else:
-                    os.startfile(str(target))                 # noqa: S606
+                    try:
+                        os.startfile(str(target))                 # noqa: S606
+                    except OSError:
+                        # ShellExecute не нашёл программу, сопоставленную
+                        # расширению, — показываем диалог «Открыть с помощью»
+                        # вместо молчаливого провала (0.3.3).
+                        try:
+                            os.startfile(str(target), "openas")   # noqa: S606
+                        except OSError:
+                            # Крайний случай — показать файл в его папке.
+                            subprocess.Popen(["explorer", "/select,", str(target)])
+                            return False
             elif PLATFORM == "macos":
                 cmd = ["open", "-R" if reveal else str(target)] if reveal else ["open", str(target)]
                 subprocess.Popen(cmd)

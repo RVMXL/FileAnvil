@@ -33,6 +33,7 @@ const I18N = {
     "fileRemoved": "Файл убран из списка",
     "wrongType": "«{name}» не подходит для этого инструмента",
     "noPath": "Не удалось получить путь к «{name}». Запустите приложение через main.py gui",
+    "openFail": "Не удалось открыть «{name}»: файл не найден или для него нет сопоставленной программы",
     "tooFew": "Нужно минимум {n} файл(ов)",
     "running": "Выполняется…",
     "waitingModule": "Ожидание установки модуля…",
@@ -84,7 +85,7 @@ const I18N = {
       "media-normalize": { "t": "Нормализовать громкость", "d": "EBU R128 (loudnorm): видео без перекодирования" },
       "media-frames": { "t": "Кадры из видео", "d": "Один кадр по метке или серия кадров с частотой fps" },
       "media-slideshow": { "t": "Слайд-шоу в MP4", "d": "Картинки и музыка в ролик с длительностью слайда" },
-      "doc-convert": { "t": "Конвертер документов", "d": "MD, DOCX, HTML, EPUB, TXT, RTF, ODT, LaTeX, RST, MediaWiki — и PDF (typst)" },
+      "doc-convert": { "t": "Конвертер документов", "d": "MD, DOCX, HTML, EPUB, TXT, RTF, ODT, LaTeX, RST, MediaWiki и PDF (typst); на входе тоже PDF — по текстовому слою" },
       "docs-to-pdf": { "t": "Книги в PDF", "d": "EPUB, XPS, FB2, CBZ и SVG в PDF тем же движком" },
       "table-convert": { "t": "Конвертер таблиц", "d": "XLSX ↔ CSV/TSV/JSON: выбор листа, автоширина колонок" },
       "subtitle-convert": { "t": "Конвертер субтитров", "d": "SRT, VTT и SBV (YouTube) в любом направлении" }
@@ -167,6 +168,7 @@ const I18N = {
     "fileRemoved": "File removed from the list",
     "wrongType": "“{name}” is not suitable for this tool",
     "noPath": "Could not get the path of “{name}”. Launch the app via main.py gui",
+    "openFail": "Could not open “{name}”: the file is missing or no program is associated with it",
     "tooFew": "At least {n} file(s) required",
     "running": "Running…",
     "waitingModule": "Waiting for module installation…",
@@ -218,7 +220,7 @@ const I18N = {
       "media-normalize": { "t": "Normalize volume", "d": "EBU R128 (loudnorm): video is copied without re-encoding" },
       "media-frames": { "t": "Frames from video", "d": "One frame by timestamp or a series at a given fps" },
       "media-slideshow": { "t": "Slideshow to MP4", "d": "Images and music into a video with per-slide duration" },
-      "doc-convert": { "t": "Document converter", "d": "MD, DOCX, HTML, EPUB, TXT, RTF, ODT, LaTeX, RST, MediaWiki — and PDF (typst)" },
+      "doc-convert": { "t": "Document converter", "d": "MD, DOCX, HTML, EPUB, TXT, RTF, ODT, LaTeX, RST, MediaWiki and PDF (typst); PDF is accepted on input too, via its text layer" },
       "docs-to-pdf": { "t": "Books to PDF", "d": "EPUB, XPS, FB2, CBZ and SVG converted to PDF by the same engine" },
       "table-convert": { "t": "Table converter", "d": "XLSX ↔ CSV/TSV/JSON: sheet picker, auto column width" },
       "subtitle-convert": { "t": "Subtitle converter", "d": "SRT, VTT and SBV (YouTube) in any direction" }
@@ -441,7 +443,7 @@ const FALLBACK_ACCEPT = {
   media: [".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".ts", ".m4v",
           ".mp3", ".m4a", ".wav", ".ogg", ".flac", ".aac", ".opus", ".wma"],
   docs: [".md", ".markdown", ".docx", ".html", ".htm", ".epub", ".txt", ".odt", ".csv", ".tsv", ".json",
-         ".tex", ".latex", ".rst", ".wiki", ".mediawiki"],
+         ".tex", ".latex", ".rst", ".wiki", ".mediawiki", ".pdf"],
   books: [".epub", ".xps", ".oxps", ".fb2", ".cbz", ".cbr", ".svg"],
   tables: [".xlsx", ".csv", ".tsv", ".json"],
   subs: [".srt", ".vtt", ".sbv"],
@@ -813,6 +815,16 @@ function addDropped(fileList) {
   addPaths(paths);
 }
 
+/* Пути файлов, перетащенных в окно из проводника: их доставляет Python
+   (main.py подписан на 'drop' через DOM API pywebview — WebView2 не отдаёт
+   реальные пути на стороне JS). Формат — тот же, что у addDropped. */
+window.__faDroppedPaths = function (paths) {
+  addDropped((paths || []).map((p) => ({
+    name: String(p).split(/[\\/]/).pop(),
+    path: String(p),
+  })));
+};
+
 function renderToolFiles() {
   const list = $("#file-list");
   list.innerHTML = "";
@@ -995,8 +1007,14 @@ function showResults(outputs, stats) {
       <span class="f-size">${out.size_mb != null ? out.size_mb + " MB" : ""}</span>
       <button type="button" class="btn ghost sm act-open">${t("openFile")}</button>
       <button type="button" class="btn ghost sm act-dir">${t("openFolder")}</button>`;
-    li.querySelector(".act-open").addEventListener("click", () => api.open_path(out.path, false));
-    li.querySelector(".act-dir").addEventListener("click", () => api.open_path(dir, true));
+    li.querySelector(".act-open").addEventListener("click", () =>
+      Promise.resolve(api.open_path(out.path, false)).then((ok) => {
+        if (!ok) toast(t("openFail", { name: out.name }), "error");
+      }).catch(() => toast(t("openFail", { name: out.name }), "error")));
+    li.querySelector(".act-dir").addEventListener("click", () =>
+      Promise.resolve(api.open_path(dir, true)).then((ok) => {
+        if (!ok) toast(t("openFail", { name: out.name }), "error");
+      }).catch(() => toast(t("openFail", { name: out.name }), "error")));
     list.appendChild(li);
   }
   if (stats && stats.seconds != null) {
@@ -1300,6 +1318,11 @@ function bindEvents() {
 
   bindDropzone($("#hero"));
   bindDropzone($("#dropzone"), true);
+  /* Файл, брошенный мимо зон приёма, не должен открываться в окне — гасим
+     браузерное действие по умолчанию на всём документе (сами пути всё
+     равно доставит подписка 'drop' в main.py на уровне body). */
+  ["dragover", "drop"].forEach((name) =>
+    document.addEventListener(name, (e) => e.preventDefault()));
 }
 
 function bindDropzone(el, isToolZone) {
@@ -1309,7 +1332,10 @@ function bindDropzone(el, isToolZone) {
     el.addEventListener(name, (e) => { e.preventDefault(); el.classList.remove("dragover"); }));
   el.addEventListener("drop", (e) => {
     const files = [...(e.dataTransfer ? e.dataTransfer.files : [])];
-    if (files.length) addDropped(files);
+    /* Пути dropped-файлов WebView2 на стороне JS не отдаёт: в настоящем
+       приложении их доставляет Python (window.__faDroppedPaths, подписка
+       на 'drop' в main.py). addDropped здесь нужен только демо-режиму. */
+    if (files.length && MOCK) addDropped(files);
   });
   if (isToolZone) {
     el.addEventListener("click", () => {

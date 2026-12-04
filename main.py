@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
-main.py — точка входа FileAnvil (v0.3.2, Спринт 5: расширение конвертаций,
-исправления запуска).
+main.py — точка входа FileAnvil (v0.3.3, Спринт 5: расширение конвертаций,
+исправления запуска и drag&drop, PDF на входе конвертации документов).
 
 Графический интерфейс (HTML/CSS/JS в ./ui, окно pywebview, мост bridge.Api):
 
@@ -130,6 +130,34 @@ def cmd_gui(_args) -> int:
         background_color=bg,
     )
     api.set_window(window)
+
+    # 0.3.3: реальные пути файлов, перетащенных из проводника в окно.
+    # WebView2 не отдаёт JS пути File-объектов (f.path пустой), поэтому
+    # перетаскивание в сборке заканчивалось ошибкой «Не удалось получить
+    # путь». pywebview доставляет пути, только если на стороне Python есть
+    # подписчик 'drop' через DOM API (счётчик _dnd_state) — регистрируем его
+    # на body и пересылаем пути в интерфейс (события от зон приёма
+    # всплывают до body, так что сработает и при броске мимо зон).
+    def _on_external_drop(event: dict) -> None:
+        files = (event.get("dataTransfer") or {}).get("files") or []
+        paths = [f.get("pywebviewFullPath") for f in files
+                 if f.get("pywebviewFullPath")]
+        if not paths:
+            return
+        try:
+            window.evaluate_js(
+                "window.__faDroppedPaths(" + json.dumps(paths) + ");")
+        except Exception:
+            log.exception("Не удалось передать пути файлов в интерфейс")
+
+    def _register_dnd() -> None:
+        try:
+            window.dom.body.on("drop", _on_external_drop)
+        except Exception:
+            log.exception("Drag&drop из проводника недоступен: подписка "
+                          "на 'drop' через DOM API не удалась")
+
+    window.events.loaded += _register_dnd
     log.info("Запуск GUI: %s %s (pywebview)", config.APP_NAME, config.APP_VERSION)
     # private_mode=False: постоянный профиль WebView2 (по умолчанию pywebview
     # держит профиль в памяти). Без этого localStorage пуст при каждом запуске,
@@ -151,7 +179,8 @@ def cmd_version(_args) -> int:
           "0.2.0 -> установщик и исправление запуска (Спринт 4), "
           "0.3.0 -> расширение конвертаций (Спринт 5), "
           "0.3.1 -> исправления интерфейса (Спринт 5), "
-          "0.3.2 -> исправления запуска (Спринт 5).")
+          "0.3.2 -> исправления запуска (Спринт 5), "
+          "0.3.3 -> drag&drop, открытие результата, PDF в конвертации (Спринт 5).")
     return 0
 
 
