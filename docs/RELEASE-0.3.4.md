@@ -10,28 +10,21 @@ in Russian words, less noise. No new features.
 
 - **Two-column layouts are read in the right order.** Boxes were joined in
   raw detection order, so a typical letterhead — own block on the left,
-  addressee on the right — was read line-by-line across both columns:
-  "Казанский / предприятий в научно- / энЕргЕТичЕСкиЙ / уНивЕрситеТ". The
+  addressee on the right — was read line-by-line across both columns. The
   page is now assembled by a recursive XY-cut (horizontal bands → columns
   inside a band → rows), so the left block is read fully before the right
   one, and a plain page keeps its top-to-bottom order.
 - **Words are no longer glued together.** Boxes on the same visual line are
   clustered by vertical overlap and joined with a space decided by the
-  distance between boxes: "который принадлежат" instead of
-  "которыйпринадлежат".
+  distance between boxes.
 - **Latin look-alikes inside Russian words are fixed.** The RU+EN model
-  often returns Latin letters in Cyrillic words ("MIHИCTEPCTBO",
-  "texничeской", "VНИВЕРСИТЕТ"). Words containing both scripts are
-  normalized to Cyrillic; purely Latin tokens (E-mail, kgeu.ru, http) are
+  often returns Latin letters in Cyrillic words. Words containing both scripts are
+  normalized to Cyrillic; purely Latin tokens are
   left untouched.
 - **Garbage lines are filtered.** Boxes with confidence below 0.30 are
   dropped from both the document text and the invisible layer of
   searchable PDF — scraps of stamps, signatures and blacked-out fragments
   no longer produce lines of noise characters.
-
-Note: areas covered by black marker bars (data you hide) remain unreadable
-by design — OCR produces nothing meaningful there. Handwritten notes are
-not supported by the recognition model.
 
 ## Download
 
