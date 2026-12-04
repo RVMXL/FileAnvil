@@ -8,7 +8,31 @@ Fixes after a release go out immediately as the next patch version
 (0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.3.3 — Sprint 5 (current; drag&drop, result opening, PDF input)
+## 0.3.4 — Sprint 5 (current; OCR text assembly)
+
+### Fixed: OCR reads two-column layouts in the right order
+- Recognition boxes were joined in raw detection order, so a letterhead
+  (own block on the left, addressee on the right) was read line-by-line
+  across both columns: "Казанский / предприятий в научно- / энЕргЕТичЕСкиЙ /
+  уНивЕрситеТ". The page is now assembled by a recursive XY-cut: horizontal
+  bands by vertical gaps, columns inside a band by horizontal gaps, rows
+  inside a leaf group — the left block is read fully before the right one.
+- Boxes on the same visual line are clustered by vertical overlap and
+  joined with a space decided by the distance between boxes: "который
+  принадлежат" no longer glues into "которыйпринадлежат".
+### Fixed: Latin look-alikes inside Russian words
+- The RU+EN recognition model often returns Latin letters inside Cyrillic
+  words ("MIHИCTEPCTBO", "texничeской", "VНИВЕРСИТЕТ"). Words that contain
+  both scripts are normalized: Latin look-alikes map to Cyrillic (A B C E H
+  I K M O P T V X Y and the lowercase pairs); purely Latin tokens (E-mail,
+  kgeu.ru, http) are left untouched.
+### Fixed: garbage lines from stamps and blackout bars
+- Recognition boxes with confidence below 0.30 are dropped from both the
+  document text and the invisible text layer of searchable PDF — scraps of
+  stamps, signatures and blacked-out fragments no longer produce stray
+  lines of noise characters.
+
+## 0.3.3 — Sprint 5 (drag&drop, result opening, PDF input)
 
 ### Fixed: dragging files from Explorer into the window
 - Dropping a file onto the window ended with the message "Could not get the

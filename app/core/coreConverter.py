@@ -529,19 +529,148 @@ def _ocr_engine():
     return engine
 
 
+# ------------------------------------------------- сборка текста (0.3.4) ----
+
+# Мусор (края чёрных плашек, обрывки печати и фона) распознаётся с низкой
+# уверенностью; боксы ниже порога выбрасываются целиком — и из текста, и из
+# невидимого слоя searchable PDF.
+_OCR_MIN_SCORE = 0.30
+
+# Латинские гомоглифы кириллицы. Модель cyrillic PP-OCRv3 — RU+EN, и похожие
+# буквы в русских словах она нередко отдаёт латиницей («MIHИCTEPCTBO»,
+# «texничeской»). Таблица применяется только к словам, где уже есть
+# кириллица; чисто латинские токены (E-mail, kgeu.ru, http) не трогаются.
+_LAT2CYR = str.maketrans({
+    "A": "А", "B": "В", "C": "С", "E": "Е", "H": "Н", "I": "И", "K": "К",
+    "M": "М", "O": "О", "P": "Р", "T": "Т", "V": "У", "X": "Х", "Y": "У",
+    "a": "а", "b": "в", "c": "с", "e": "е", "h": "н", "i": "и", "k": "к",
+    "m": "м", "o": "о", "p": "р", "t": "т", "v": "у", "x": "х", "y": "у",
+})
+
+
+def _normalize_scripts(text: str) -> str:
+    """Латинские гомоглифы -> кириллица в словах со смешанным алфавитом."""
+    out = []
+    for token in text.split(" "):
+        has_cyr = any("а" <= ch <= "я" or ch == "ё" or "А" <= ch <= "Я"
+                      for ch in token)
+        has_lat = any("a" <= ch <= "z" or "A" <= ch <= "Z" for ch in token)
+        if has_cyr and has_lat:
+            token = token.translate(_LAT2CYR)
+        out.append(token)
+    return " ".join(out)
+
+
+def _box_rect(box: Sequence[Sequence[float]]) -> Tuple[float, float, float, float]:
+    """Габарит бокса OCR: (x0, y0, x1, y1)."""
+    xs = [float(p[0]) for p in box]
+    ys = [float(p[1]) for p in box]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _axis_split(items: List[Tuple[Tuple[float, float, float, float], str]],
+                axis_lo: int, axis_hi: int, gap_thr: float
+                ) -> List[List[Tuple[Tuple[float, float, float, float], str]]]:
+    """Режет отсортированные по lo-границе боксы на группы по зазорам оси."""
+    groups: List[List[Tuple[Tuple[float, float, float, float], str]]] = []
+    cur = [items[0]]
+    for item in items[1:]:
+        if item[0][axis_lo] - cur[-1][0][axis_hi] > gap_thr:
+            groups.append(cur)
+            cur = [item]
+        else:
+            cur.append(item)
+    groups.append(cur)
+    return groups
+
+
+def _rows_from_group(items: List[Tuple[Tuple[float, float, float, float], str]],
+                     median_h: float) -> List[str]:
+    """Листовая группа XY-cut: боксы кластеризуются в визуальные строки по
+    перекрытию по y; внутри строки сортировка по x, пробел — если зазор
+    между соседними боксами заметно больше толщины штриха."""
+    rows: List[Dict[str, object]] = []
+    for rect, text in sorted(items, key=lambda r: (r[0][1], r[0][0])):
+        placed = False
+        for row in rows:
+            overlap = min(float(row["y1"]), rect[3]) - max(float(row["y0"]), rect[1])
+            if overlap > 0.45 * min(float(row["y1"]) - float(row["y0"]),
+                                    rect[3] - rect[1]):
+                row["items"].append((rect, text))                     # type: ignore[union-attr]
+                row["y0"] = min(float(row["y0"]), rect[1])
+                row["y1"] = max(float(row["y1"]), rect[3])
+                placed = True
+                break
+        if not placed:
+            rows.append({"y0": rect[1], "y1": rect[3], "items": [(rect, text)]})
+    rows.sort(key=lambda r: float(r["y0"]))
+    lines: List[str] = []
+    for row in rows:
+        row_items = sorted(row["items"], key=lambda r: r[0][0])       # type: ignore[type-var,union-attr]
+        parts: List[str] = []
+        prev_x1 = None
+        for rect, text in row_items:
+            if prev_x1 is not None and rect[0] - prev_x1 > 0.22 * median_h:
+                parts.append(" ")
+            parts.append(text)
+            prev_x1 = rect[2]
+        line = "".join(parts).strip()
+        if line:
+            lines.append(line)
+    return lines
+
+
+def _reading_order(items: List[Tuple[Tuple[float, float, float, float], str]],
+                   median_h: float, depth: int = 0) -> List[str]:
+    """
+    Порядок чтения боксов: рекурсивный XY-cut — сначала горизонтальные полосы
+    (зазор по y), внутри полосы колонки (зазор по x), затем снова полосы.
+    Без этого шапка документа из двух колонок (бланк слева, адресат справа)
+    читалась построчно через обе колонки (0.3.4).
+    """
+    if len(items) <= 1 or depth >= 8:
+        return _rows_from_group(items, median_h)
+    bands = _axis_split(sorted(items, key=lambda r: r[0][1]), 1, 3, 0.7 * median_h)
+    if len(bands) == 1:
+        # 1.5 высоты строки: больше пробела между словами в выключенном
+        # абзаце не бывает — колонка режется только по настоящей колонке.
+        cols = _axis_split(sorted(items, key=lambda r: r[0][0]), 0, 2, 1.5 * median_h)
+        if len(cols) == 1:
+            return _rows_from_group(items, median_h)
+        parts: List[str] = []
+        for col in cols:
+            parts.extend(_reading_order(col, median_h, depth + 1))
+        return parts
+    parts: List[str] = []
+    for band in bands:
+        parts.extend(_reading_order(band, median_h, depth + 1))
+    return parts
+
+
+def _ocr_page_text(words: Sequence[Tuple[List[List[float]], str, float]]) -> str:
+    """Текст страницы из боксов OCR: порядок XY-cut, строки, пробелы, гомоглифы."""
+    items = [(_box_rect(box), text) for box, text, _score in words if text.strip()]
+    if not items:
+        return ""
+    heights = sorted(rect[3] - rect[1] for rect, _text in items)
+    median_h = heights[len(heights) // 2] or 1.0
+    return "\n".join(_reading_order(items, median_h))
+
+
 def _ocr_image(img: Image.Image) -> Tuple[str, List[Tuple[List[List[float]], str, float]]]:
     """OCR одного растра. Возвращает (текст, слова с координатами боксов в пикселях)."""
     bgr = np.asarray(img.convert("RGB"))[:, :, ::-1]      # OpenCV ждёт BGR
     result, _elapsed = _ocr_engine()(bgr)
     if not result:
         return "", []
-    lines: List[str] = []
     words: List[Tuple[List[List[float]], str, float]] = []
     for item in result:
         box, text, score = item[0], str(item[1]), float(item[2])
-        words.append(([[float(x), float(y)] for x, y in box], text, score))
-        lines.append(text)
-    return "\n".join(lines), words
+        if not text.strip() or score < _OCR_MIN_SCORE:
+            continue
+        words.append(([[float(x), float(y)] for x, y in box],
+                      _normalize_scripts(text), float(score)))
+    return _ocr_page_text(words), words
 
 
 def _find_cyrillic_font() -> Optional[Path]:

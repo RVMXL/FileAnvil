@@ -219,7 +219,7 @@ FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
 
 ## Releases
 
-- Versions: **0.1.0** → finished program, **0.2.0** → installer and the launch fix, **0.3.0** → conversion extensions (books to PDF, tables, subtitles, typst), **0.3.1** → interface fixes (start-up theme, module manager), **0.3.2** → start-up polish (theme background before first render, no console flashes), **0.3.3** → drag&drop from Explorer, result opening with visible errors, PDF as document-converter input.
+- Versions: **0.1.0** → finished program, **0.2.0** → installer and the launch fix, **0.3.0** → conversion extensions (books to PDF, tables, subtitles, typst), **0.3.1** → interface fixes (start-up theme, module manager), **0.3.2** → start-up polish (theme background before first render, no console flashes), **0.3.3** → drag&drop from Explorer, result opening with visible errors, PDF as document-converter input, **0.3.4** → OCR text assembly (column reading order, word spacing, Cyrillic/Latin look-alikes, confidence floor).
 - Every release ships the Windows installer `FileAnvil-<version>-win64-setup.exe`
   (x64) and `SHA256SUMS.txt`; GitHub also attaches the source archives
   automatically.
