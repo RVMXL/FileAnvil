@@ -13,8 +13,7 @@ Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 ### Fixed: OCR reads two-column layouts in the right order
 - Recognition boxes were joined in raw detection order, so a letterhead
   (own block on the left, addressee on the right) was read line-by-line
-  across both columns: "Казанский / предприятий в научно- / энЕргЕТичЕСкиЙ /
-  уНивЕрситеТ". The page is now assembled by a recursive XY-cut: horizontal
+  across both columns. The page is now assembled by a recursive XY-cut: horizontal
   bands by vertical gaps, columns inside a band by horizontal gaps, rows
   inside a leaf group — the left block is read fully before the right one.
 - Boxes on the same visual line are clustered by vertical overlap and
@@ -22,10 +21,9 @@ Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
   принадлежат" no longer glues into "которыйпринадлежат".
 ### Fixed: Latin look-alikes inside Russian words
 - The RU+EN recognition model often returns Latin letters inside Cyrillic
-  words ("MIHИCTEPCTBO", "texничeской", "VНИВЕРСИТЕТ"). Words that contain
+  words. Words that contain
   both scripts are normalized: Latin look-alikes map to Cyrillic (A B C E H
-  I K M O P T V X Y and the lowercase pairs); purely Latin tokens (E-mail,
-  kgeu.ru, http) are left untouched.
+  I K M O P T V X Y and the lowercase pairs); purely Latin tokens are left untouched.
 ### Fixed: garbage lines from stamps and blackout bars
 - Recognition boxes with confidence below 0.30 are dropped from both the
   document text and the invisible text layer of searchable PDF — scraps of
