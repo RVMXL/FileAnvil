@@ -40,9 +40,13 @@ android {
             // (engineManager: «автозагрузка не настроена», PDF: понятная
             // ошибка ядра).
             pip {
-                install "numpy==1.26.4"
-                install "pillow==10.4.0"
+                // Версии выбраны по наличию Android-wheel в репозитории
+                // Chaquopy (chaquo.com/pypi-13.1, cp311, все четыре ABI).
+                install "numpy==1.26.2"
+                install "pillow==11.0.0"
                 install "cryptography==42.0.8"
+                install "cffi==1.17.1"
+                install "lxml==5.3.0"
                 install "pypdf==4.3.1"
                 install "openpyxl==3.1.5"
                 install "python-docx==1.1.2"
