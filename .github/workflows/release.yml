@@ -216,6 +216,9 @@ jobs:
 
       - name: СМОК-ГЕЙТ — GUI-стек без окна (pywebview + Qt)
         run: |
+          # offscreen: у CI-раннера нет дисплея; Qt-плагин offscreen
+          # идёт в комплекте PyQt6 и попадает в сборку PyInstaller
+          export QT_QPA_PLATFORM=offscreen
           ./dist/FileAnvil/FileAnvil smoke
           code=$?
           cat dist/FileAnvil/fa_smoke.log || true
@@ -244,7 +247,7 @@ jobs:
   # pywebview поверх PyObjC/Cocoa. Подписи нет (ad-hoc: при первом запуске
   # правой кнопкой -> Открыть).
   build-macos:
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -348,17 +351,20 @@ jobs:
           cp LICENSE NOTICE android/app/src/main/python/
           find android/app/src/main/python -name __pycache__ -type d -exec rm -rf {} + || true
 
-      - name: Сборка APK (arm64-v8a, armeabi-v7a, x86)
-        run: gradle -PappVersion="$VERSION" -p android assembleDebug --no-daemon
+      - name: Сборка APK (arm64-v8a, armeabi-v7a, x86 — по одному на вызов)
+        run: |
+          mkdir -p dist-apk
+          for abi in arm64-v8a armeabi-v7a x86; do
+            gradle -PappVersion="$VERSION" -PfaAbis="$abi" -p android assembleDebug --no-daemon
+            cp android/app/build/outputs/apk/debug/app-debug.apk \
+               "dist-apk/FileAnvil-$VERSION-$abi.apk"
+          done
+          ls -la dist-apk
 
       - name: Имена и контрольные суммы
         run: |
-          mkdir -p dist-apk
-          ls android/app/build/outputs/apk/debug
           for abi in arm64-v8a armeabi-v7a x86; do
-            src="android/app/build/outputs/apk/debug/app-$abi-debug.apk"
-            if [ ! -f "$src" ]; then echo "не найден $src"; exit 1; fi
-            cp "$src" "dist-apk/FileAnvil-$VERSION-$abi.apk"
+            test -f "dist-apk/FileAnvil-$VERSION-$abi.apk" || { echo "нет $abi"; exit 1; }
           done
           sha256sum dist-apk/*.apk > "SHA256SUMS-android.txt"
           cat "SHA256SUMS-android.txt"
