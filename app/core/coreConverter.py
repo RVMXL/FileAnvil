@@ -497,12 +497,14 @@ def _rec_keys_path(keys: Path) -> str:
     отдельным файлом — он встроен в inference.yml (character_dict) и
     распаковывается в соседний .txt при первой сборке движка (0.3.5).
     Формат YAML-списка разбирается без pyyaml — это плоские строки «- 'x'».
+    Существующий .txt всегда сверяется с конфигом: при обновлении языкового
+    пакета рядом с новой моделью оставался словарь старой модели (0.3.6),
+    число символов не совпадало с числом классов новой rec-модели и
+    декодер падал с «list index out of range» на первой же странице.
     """
     if keys.suffix != ".yml":
         return str(keys)
     out = keys.with_suffix(".txt")
-    if out.is_file() and out.stat().st_size > 0:
-        return str(out)
     chars: List[str] = []
     in_dict = False
     for line in keys.read_text(encoding="utf-8").splitlines():
@@ -518,9 +520,13 @@ def _rec_keys_path(keys: Path) -> str:
         if len(ch) >= 2 and ch[0] == ch[-1] and ch[0] in "'\"":
             ch = ch[1:-1]
         chars.append(ch if ch else " ")
-    out.write_text("\n".join(chars) + "\n", encoding="utf-8")
-    log.info("Словарь rec-модели распакован из %s: %d символов",
-             keys.name, len(chars))
+    if not chars:
+        raise ValueError(f"В {keys.name} не найден character_dict — пакет повреждён")
+    parsed = "\n".join(chars) + "\n"
+    if not (out.is_file() and out.read_text(encoding="utf-8") == parsed):
+        out.write_text(parsed, encoding="utf-8")
+        log.info("Словарь rec-модели распакован из %s: %d символов",
+                 keys.name, len(chars))
     return str(out)
 
 

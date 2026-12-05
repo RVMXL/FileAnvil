@@ -8,7 +8,22 @@ Fixes after a release go out immediately as the next patch version
 (0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.3.5 — Sprint 5 (current; OCR recognition model)
+## 0.3.6 — Sprint 5 (current; OCR language pack update)
+
+### Fixed: OCR crashed with "list index out of range" when the language pack was updated
+- When the recognition model is replaced, the character dictionary is
+  unpacked from the new model's config file into a neighbouring .txt. If
+  such a file already existed from a previous installation (the old
+  model's dictionary), the engine builder reused it as is: the dictionary
+  length did not match the number of classes of the new rec model, and the
+  decoder crashed with "list index out of range" on the very first page.
+- The dictionary is now verified against the model config on every engine
+  build and rewritten on mismatch; a config without an embedded dictionary
+  raises a clear error instead of a crash.
+- Reinstalling the language pack is not required: updating the app is
+  enough — the already installed pack files are correct.
+
+## 0.3.5 — Sprint 5 (OCR recognition model)
 
 ### Changed: recognition model upgraded to PP-OCRv5
 - The OCR language pack is now built on cyrillic PP-OCRv5 (mobile version,
