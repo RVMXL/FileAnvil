@@ -23,10 +23,6 @@ from PP-OCRv3 to PP-OCRv5. No new features.
   (`cyrillic_PP-OCRv3_rec.onnx`, `cyrillic_dict.txt`) are no longer used
   and can be deleted.
 
-Still by design: areas covered by black marker bars are unreadable (OCR
-cannot extract what is not on the image), and handwritten notes are not
-supported by the recognition model.
-
 ## Download
 
 | File | What it is |
