@@ -485,10 +485,12 @@ def compress_image(src: PathLike, out_path: Optional[PathLike] = None,
 
 # ================================================================== OCR ======
 
-_OCR_STATE: Dict[str, object] = {"engine": None, "sig": None}
+_OCR_STATE: Dict[str, object] = {"engine": None, "sig": None,
+                                 "det2": None, "det2_sig": None}
 
 OCR_RECOGNIZED_FILE = "cyrillic_PP-OCRv5_rec.onnx"
 OCR_DICT_FILE = "cyrillic_dict.yml"
+OCR_DET_FILE = "cyrillic_PP-OCRv5_det.onnx"
 
 
 def _rec_keys_path(keys: Path) -> str:
@@ -568,6 +570,104 @@ def _ocr_engine():
         engine = RapidOCR()
     _OCR_STATE["engine"], _OCR_STATE["sig"] = engine, sig
     return engine
+
+
+def _ocr_det2():
+    """
+    Второй детектор — PP-OCRv5 det из языкового пакета (0.3.7). Детекторы
+    ошибаются по-разному: встроенный det PP-OCRv4 на плотных страницах
+    теряет целые строки текста, v5 det находит их (и наоборот — теряет
+    шапку). Объединение боксов двух детекторов закрывает обе проблемы.
+    None — если файла детектора в пакете нет (старый языковой пакет).
+    """
+    det = engine_manager.model_path(OCR_DET_FILE)
+    rec = engine_manager.model_path(OCR_RECOGNIZED_FILE)
+    keys = engine_manager.model_path(OCR_DICT_FILE)
+    sig = (str(det) if det else None, str(rec) if rec else None,
+           str(keys) if keys else None)
+    if _OCR_STATE["det2"] is not None and _OCR_STATE["det2_sig"] == sig:
+        return _OCR_STATE["det2"]
+    engine = None
+    if det and rec and keys:
+        from rapidocr_onnxruntime import RapidOCR
+        keys_path = _rec_keys_path(keys)
+        attempts = (
+            {"det_model_path": str(det), "rec_model_path": str(rec),
+             "rec_keys_path": keys_path},                      # rapidocr >=1.4
+            {"det_model_path": str(det), "rec_model_path": str(rec),
+             "rec_char_dict_path": keys_path},                 # 1.3.x
+        )
+        for kwargs in attempts:
+            try:
+                engine = RapidOCR(**kwargs)
+                break
+            except Exception as exc:
+                log.warning("Второй детектор: вариант %s не принят: %s",
+                            list(kwargs), exc)
+    _OCR_STATE["det2"], _OCR_STATE["det2_sig"] = engine, sig
+    return engine
+
+
+def _union_second_det(bgr: "np.ndarray",
+                      result: list) -> list:
+    """
+    Объединяет боксы основной детекции (встроенный det rapidocr) с боксами
+    второй det-модели из языкового пакета (0.3.7). Сильные результаты
+    основной детекции (текст не пуст, уверенность >= 0.60) подавляют бокс
+    второй модели; слабые — подменяются её распознаванием (кроп той же
+    строки с чуть другими полями det-бокса распознаётся уверенно);
+    непокрытые боксы второй модели распознаются и добавляются. Любой сбой
+    второй детекции не влияет на основной результат.
+    """
+    det2 = _ocr_det2()
+    if det2 is None:
+        return result
+    try:
+        boxes2, _elapsed = det2(bgr, use_det=True, use_cls=False, use_rec=False)
+        if not boxes2:
+            return result
+        triples = [(item[0], str(item[1]), float(item[2])) for item in result]
+        strong = [_box_rect(t[0]) for t in triples
+                  if t[1].strip() and t[2] >= 0.60]
+        weak = [i for i, t in enumerate(triples)
+                if not (t[1].strip() and t[2] >= 0.60)]
+        extra: List[Tuple[Optional[int], list]] = []
+        for box in boxes2:
+            r = _box_rect([list(map(float, p)) for p in box])
+            if any(_iou(r, kr) >= 0.5 for kr in strong):
+                continue
+            widx = next((i for i in weak
+                         if _iou(r, _box_rect(triples[i][0])) >= 0.5), None)
+            extra.append((widx, [list(map(float, p)) for p in box]))
+        if not extra:
+            return result
+        crops = det2.get_crop_img_list(bgr, [np.array(b, dtype=np.float32)
+                                             for _w, b in extra])
+        recs, _elapse = det2.text_rec(crops)
+        for (widx, box), (text, score) in zip(extra, recs):
+            score = float(score)
+            if widx is None and score < 0.60:
+                continue                     # обрывки, а не строки текста
+            triple = (box, str(text), score)
+            if widx is not None:
+                triples[widx] = triple       # подмена слабого результата
+            else:
+                triples.append(triple)
+        return triples
+    except Exception as exc:
+        log.debug("Вторая детекция не удалась (не критично): %s", exc)
+        return result
+
+
+def _iou(r: Tuple[float, float, float, float],
+         kr: Tuple[float, float, float, float]) -> float:
+    """IoU габаритных прямоугольников боксов."""
+    ix = max(0.0, min(r[2], kr[2]) - max(r[0], kr[0]))
+    iy = max(0.0, min(r[3], kr[3]) - max(r[1], kr[1]))
+    inter = ix * iy
+    union = ((r[2] - r[0]) * (r[3] - r[1])
+             + (kr[2] - kr[0]) * (kr[3] - kr[1]) - inter)
+    return inter / union if union > 0 else 0.0
 
 
 # ------------------------------------------------- сборка текста (0.3.4) ----
@@ -702,6 +802,8 @@ def _ocr_image(img: Image.Image) -> Tuple[str, List[Tuple[List[List[float]], str
     """OCR одного растра. Возвращает (текст, слова с координатами боксов в пикселях)."""
     bgr = np.asarray(img.convert("RGB"))[:, :, ::-1]      # OpenCV ждёт BGR
     result, _elapsed = _ocr_engine()(bgr)
+    if result:
+        result = _union_second_det(bgr, result)
     if not result:
         return "", []
     words: List[Tuple[List[List[float]], str, float]] = []

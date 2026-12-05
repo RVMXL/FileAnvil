@@ -8,7 +8,29 @@ Fixes after a release go out immediately as the next patch version
 (0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.3.6 — Sprint 5 (current; OCR language pack update)
+## 0.3.7 — Sprint 5 (current; missing OCR lines)
+
+### Fixed: the detector dropped whole text lines on dense pages
+- The text detector built into the recognition library (PP-OCRv4) on
+  dense high-resolution pages periodically failed to detect individual
+  body text lines at all: the words were absent from the result even
+  though they are clearly visible on the scan. Detection parameters
+  (scale, box thresholds) do not affect such losses — it is a property
+  of the model itself.
+- The OCR language pack now ships a second detection model — PP-OCRv5
+  (mobile ONNX conversion by RapidOCR, ≈5 MB; the pack grew from ≈8 to
+  ≈13 MB). The detectors fail on different lines, so their boxes are
+  merged: strong results of the primary detector suppress duplicates,
+  weak ones (garbage recognition of a visible line) are replaced with
+  the second model's reading, and uncovered lines are recognized and
+  added. The merge runs before text assembly and is independent of the
+  output format (text, Word, searchable PDF); any failure of the second
+  detector leaves the primary result untouched.
+- If the pack has not been updated (no second model), recognition works
+  as before — single detection. On the first OCR run the app itself
+  offers to download the updated pack.
+
+## 0.3.6 — Sprint 5 (OCR language pack update)
 
 ### Fixed: OCR crashed with "list index out of range" when the language pack was updated
 - When the recognition model is replaced, the character dictionary is

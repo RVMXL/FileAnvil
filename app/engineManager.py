@@ -193,14 +193,20 @@ MODULES: Dict[str, ModuleSpec] = {
         title="Языковой пакет OCR (русский + английский)",
         purpose="Для распознавания русского текста нужно загрузить языковой "
                 "пакет OCR",
-        approx_size_mb=8.1,
-        model_files=["cyrillic_PP-OCRv5_rec.onnx", "cyrillic_dict.yml"],
+        approx_size_mb=13.0,
+        model_files=["cyrillic_PP-OCRv5_rec.onnx", "cyrillic_dict.yml",
+                     "cyrillic_PP-OCRv5_det.onnx"],
         sources={
             # Кириллические веса PaddleOCR cyrillic_PP-OCRv5 (mobile) в
             # формате ONNX — официальная конверсия PaddlePaddle (0.3.5).
             # Словарь символов в пакет не входит отдельным файлом: он
             # встроен в inference.yml (character_dict) и распаковывается
             # при первой сборке движка (coreConverter._rec_keys_path).
+            # С 0.3.7 в пакете и det-модель PP-OCRv5 (мобильная, ~5 МБ,
+            # конверсия RapidOCR, одинаковые байты на двух зеркалах):
+            # встроенный det rapidocr (PP-OCRv4) на плотных страницах
+            # теряет целые строки — вторая детекция с объединением боксов
+            # возвращает пропавшее (coreConverter._union_second_det).
             "windows": lambda: [
                 {"kind": "file", "save_as": "cyrillic_PP-OCRv5_rec.onnx",
                  "mirrors": ["https://huggingface.co/PaddlePaddle/"
@@ -210,6 +216,13 @@ MODULES: Dict[str, ModuleSpec] = {
                  "mirrors": ["https://huggingface.co/PaddlePaddle/"
                              "cyrillic_PP-OCRv5_mobile_rec_onnx/resolve/main/"
                              "inference.yml"]},
+                {"kind": "file", "save_as": "cyrillic_PP-OCRv5_det.onnx",
+                 "mirrors": ["https://modelscope.cn/models/RapidAI/RapidOCR/"
+                             "resolve/master/onnx/PP-OCRv5/det/"
+                             "ch_PP-OCRv5_det_mobile.onnx",
+                             "https://huggingface.co/DjB314/RapidOCR/"
+                             "resolve/main/v3.9.2/onnx/PP-OCRv5/det/"
+                             "ch_PP-OCRv5_det_mobile.onnx"]},
             ],
         },
     ),
