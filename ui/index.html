@@ -37,6 +37,11 @@ try {
     <span id="modules-pill-dot" class="dot warn"></span>
   </button>
 
+  <button id="outdir-btn" class="pill" type="button" data-i18n-title="outdirTitle">
+    <svg class="ic" viewBox="0 0 24 24"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5h4l2 2.5h7A2.5 2.5 0 0 1 21 10v7.5a2.5 2.5 0 0 1-2.5 2.5h-13A2.5 2.5 0 0 1 3 17.5v-10z" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+    <span id="outdir-pill-text" data-i18n="outdirPill">Папка</span>
+  </button>
+
   <div class="spacer"></div>
 
   <div class="lang-switch" role="group" aria-label="Language">
@@ -148,6 +153,25 @@ try {
     <div class="modal-actions">
       <button id="modules-install-all-btn" class="btn ghost" type="button" data-i18n="installAll" hidden>Скачать недостающие</button>
       <button id="modules-close-btn" class="btn primary" type="button" data-i18n="close">Закрыть</button>
+    </div>
+  </div>
+
+  <div id="modal-outdir" class="modal" hidden role="dialog" aria-modal="true">
+    <h3 data-i18n="outdirTitle">Папка сохранения результата</h3>
+    <p class="hint" data-i18n="outdirHint">По умолчанию результат сохраняется рядом с исходным файлом. Можно выбрать другую папку — тогда все результаты будут появляться в ней.</p>
+    <label class="radio-row">
+      <input type="radio" name="outdir-mode" id="outdir-src" checked>
+      <span data-i18n="outdirSrc">Рядом с исходным файлом</span>
+    </label>
+    <label class="radio-row">
+      <input type="radio" name="outdir-mode" id="outdir-custom">
+      <span data-i18n="outdirCustom">Выбранная папка:</span>
+      <code id="outdir-path" class="outdir-path"></code>
+    </label>
+    <div class="modal-actions">
+      <button id="outdir-pick-btn" class="btn ghost" type="button" data-i18n="outdirPick">Выбрать папку…</button>
+      <button id="outdir-reset-btn" class="btn ghost" type="button" data-i18n="outdirReset">Сбросить</button>
+      <button id="outdir-close-btn" class="btn primary" type="button" data-i18n="outdirDone">Готово</button>
     </div>
   </div>
 </div>

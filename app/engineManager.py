@@ -23,6 +23,7 @@ engineManager — встроенный менеджер внешних моду�
 from __future__ import annotations
 
 import logging
+import os
 import platform
 import shutil
 import subprocess
@@ -54,7 +55,9 @@ ProgressCb = Callable[["DownloadTask"], None]
 # --------------------------------------------------------------- платформа --
 
 def platform_key() -> str:
-    """Windows / linux / macos — нормализованное имя текущей ОС."""
+    """Windows / macos / linux / android — нормализованное имя текущей ОС."""
+    if os.environ.get("ANDROID_ROOT") or os.path.isfile("/system/build.prop"):
+        return "android"          # python-for-android / Chaquopy под Linux-ядром
     system = platform.system()
     if system == "Windows":
         return "windows"

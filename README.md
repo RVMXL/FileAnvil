@@ -145,6 +145,14 @@ no external requests, no web fonts — the interface works fully offline.
 from [Releases](../../releases) and install — next, next, done. The wizard is
 bilingual (EN/RU) and checks for the WebView2 Runtime on the way.
 
+**Linux x64 / macOS (Apple Silicon, 0.4.0):** portable PyInstaller builds in
+`FileAnvil-<version>-linux64.tar.gz` / `FileAnvil-<version>-macos-arm64.zip` —
+unpack and run the `FileAnvil` binary inside (Linux: `sudo apt install
+libcairo2` for SVG input). Android (beta): `FileAnvil-<version>-<abi>.apk`
+(arm64-v8a / armeabi-v7a / x86) — the full interface over a local server;
+on Android, tables, images, subtitles and PDF protection work, while OCR,
+Pandoc/FFmpeg/typst and the rest of PDF operations are unavailable.
+
 From sources:
 
 ```bash
@@ -219,7 +227,7 @@ FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
 
 ## Releases
 
-- Versions: **0.1.0** → finished program, **0.2.0** → installer and the launch fix, **0.3.0** → conversion extensions (books to PDF, tables, subtitles, typst), **0.3.1** → interface fixes (start-up theme, module manager), **0.3.2** → start-up polish (theme background before first render, no console flashes), **0.3.3** → drag&drop from Explorer, result opening with visible errors, PDF as document-converter input, **0.3.4** → OCR text assembly (column reading order, word spacing, Cyrillic/Latin look-alikes, confidence floor), **0.3.5** → recognition model upgraded to PP-OCRv5 (language pack reinstall on first launch), **0.3.6** → fix for the language pack update (old dictionary reused instead of unpacking the new model's one — crash on the first OCR page), **0.3.7** → missing OCR lines restored (second detection model PP-OCRv5 in the language pack, detector boxes merged).
+- Versions: **0.1.0** → finished program, **0.2.0** → installer and the launch fix, **0.3.0** → conversion extensions (books to PDF, tables, subtitles, typst), **0.3.1** → interface fixes (start-up theme, module manager), **0.3.2** → start-up polish (theme background before first render, no console flashes), **0.3.3** → drag&drop from Explorer, result opening with visible errors, PDF as document-converter input, **0.3.4** → OCR text assembly (column reading order, word spacing, Cyrillic/Latin look-alikes, confidence floor), **0.3.5** → recognition model upgraded to PP-OCRv5 (language pack reinstall on first launch), **0.3.6** → fix for the language pack update (old dictionary reused instead of unpacking the new model's one — crash on the first OCR page), **0.3.7** → missing OCR lines restored (second detection model PP-OCRv5 in the language pack, detector boxes merged), **0.4.0** → save-folder choice, Linux/macOS builds and Android beta (APK).
 - Every release ships the Windows installer `FileAnvil-<version>-win64-setup.exe`
   (x64) and `SHA256SUMS.txt`; GitHub also attaches the source archives
   automatically.

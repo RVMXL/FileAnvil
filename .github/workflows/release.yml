@@ -1,8 +1,10 @@
-# FileAnvil — сборка релиза: установщик для Windows (x64).
+# FileAnvil — сборка релиза: установщик Windows (x64), сборки Linux/macOS
+# (PyInstaller) и Android APK (Chaquopy, три ABI).
 #
 # Триггеры:
 #   * пуш тега v*          — основной сценарий релиза (v0.2.0 -> 0.2.0);
-#   * workflow_dispatch    — ручной перезапуск (параметр «Тег»).
+#   * workflow_dispatch    — ручной перезапуск (параметр «Тег»,
+#                            dry_run=true — проверка сборок без публикации).
 #
 # Пайплайн: гейты версии (config.py == тег, секция в CHANGELOG.md) -> PyInstaller
 # (one-dir, оконное приложение) -> FileAnvil.exe.config и лицензии рядом с exe ->
@@ -22,6 +24,10 @@ on:
         description: "Тег релиза, например v0.2.0"
         required: true
         default: "v0.2.0"
+      dry_run:
+        description: "Только собрать, не прикреплять к релизу"
+        required: false
+        default: "false"
 
 permissions:
   contents: write
@@ -158,10 +164,213 @@ jobs:
           Get-Content SHA256SUMS.txt
 
       - name: Прикрепить артефакты к релизу
+        if: ${{ inputs.dry_run != 'true' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
           files: |
             dist-installer/FileAnvil-*-win64-setup.exe
             SHA256SUMS.txt
+          fail_on_unmatched_files: true
+
+  # ------------------------------------------------------------ Linux x64 --
+  # Портативная сборка PyInstaller (one-dir) в tar.gz; GUI-бэкенд — Qt
+  # (pip PyQt6, без системных GTK-пакетов). Пользователю нужен только
+  # libcairo2 (см. README) — остальное внутри архива.
+  build-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Версия из тега (v0.2.0 -> 0.2.0)
+        run: |
+          t="${{ inputs.tag }}"
+          if [ -z "$t" ]; then t="$GITHUB_REF_NAME"; fi
+          case "$t" in
+            v*) v="${t#v}" ;;
+            *) echo "неожиданный тег: $t"; exit 1 ;;
+          esac
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "TAG=$t" >> "$GITHUB_ENV"
+
+      - name: Гейт — версия config.py совпадает с тегом
+        run: |
+          python -c "import os; from app import config; expected = os.environ['VERSION']; assert config.APP_VERSION == expected, 'app/config.py ' + config.APP_VERSION + ' != tag ' + expected; print('version OK:', expected)"
+
+      - name: Гейт — в CHANGELOG.md есть секция версии
+        run: |
+          python -c "import os, re; v = os.environ['VERSION']; text = open('CHANGELOG.md', encoding='utf-8').read(); assert re.search(r'^## ' + re.escape(v) + r'\b', text, re.M), 'CHANGELOG.md has no section ' + v; print('changelog OK:', v)"
+
+      - name: cairo для cairosvg (SVG-вход)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libcairo2
+
+      - name: Зависимости
+        run: python -m pip install --quiet -r requirements.txt pyqt6
+
+      - name: PyInstaller (one-dir)
+        run: pyinstaller FileAnvil.spec --noconfirm --clean
+
+      - name: СМОК-ГЕЙТ — GUI-стек без окна (pywebview + Qt)
+        run: |
+          ./dist/FileAnvil/FileAnvil smoke
+          code=$?
+          cat dist/FileAnvil/fa_smoke.log || true
+          if [ $code -ne 0 ]; then exit 1; fi
+          grep -q "smoke OK" dist/FileAnvil/fa_smoke.log
+
+      - name: Архив и контрольные суммы
+        run: |
+          cp LICENSE NOTICE README.md dist/FileAnvil/
+          tar -C dist -czf "FileAnvil-$VERSION-linux64.tar.gz" FileAnvil
+          sha256sum "FileAnvil-$VERSION-linux64.tar.gz" > "SHA256SUMS-linux.txt"
+          cat "SHA256SUMS-linux.txt"
+
+      - name: Прикрепить артефакты к релизу
+        if: ${{ inputs.dry_run != 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            FileAnvil-*-linux64.tar.gz
+            SHA256SUMS-linux.txt
+          fail_on_unmatched_files: true
+
+  # ------------------------------------------------------------ macOS arm --
+  # Портативная сборка PyInstaller (one-dir, Apple Silicon) в zip; GUI —
+  # pywebview поверх PyObjC/Cocoa. Подписи нет (ad-hoc: при первом запуске
+  # правой кнопкой -> Открыть).
+  build-macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Версия из тега (v0.2.0 -> 0.2.0)
+        run: |
+          t="${{ inputs.tag }}"
+          if [ -z "$t" ]; then t="$GITHUB_REF_NAME"; fi
+          case "$t" in
+            v*) v="${t#v}" ;;
+            *) echo "неожиданный тег: $t"; exit 1 ;;
+          esac
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "TAG=$t" >> "$GITHUB_ENV"
+
+      - name: Гейт — версия config.py совпадает с тегом
+        run: |
+          python -c "import os; from app import config; expected = os.environ['VERSION']; assert config.APP_VERSION == expected, 'app/config.py ' + config.APP_VERSION + ' != tag ' + expected; print('version OK:', expected)"
+
+      - name: Гейт — в CHANGELOG.md есть секция версии
+        run: |
+          python -c "import os, re; v = os.environ['VERSION']; text = open('CHANGELOG.md', encoding='utf-8').read(); assert re.search(r'^## ' + re.escape(v) + r'\b', text, re.M), 'CHANGELOG.md has no section ' + v; print('changelog OK:', v)"
+
+      - name: cairo для cairosvg (SVG-вход)
+        run: brew install cairo
+
+      - name: Зависимости
+        run: python -m pip install --quiet -r requirements.txt
+
+      - name: PyInstaller (one-dir)
+        run: pyinstaller FileAnvil.spec --noconfirm --clean
+
+      - name: СМОК-ГЕЙТ — GUI-стек без окна (pywebview + Cocoa)
+        run: |
+          ./dist/FileAnvil/FileAnvil smoke
+          code=$?
+          cat dist/FileAnvil/fa_smoke.log || true
+          if [ $code -ne 0 ]; then exit 1; fi
+          grep -q "smoke OK" dist/FileAnvil/fa_smoke.log
+
+      - name: Архив и контрольные суммы
+        run: |
+          cp LICENSE NOTICE README.md dist/FileAnvil/
+          cd dist && zip -qry "../FileAnvil-$VERSION-macos-arm64.zip" FileAnvil && cd ..
+          shasum -a 256 "FileAnvil-$VERSION-macos-arm64.zip" > "SHA256SUMS-macos.txt"
+          cat "SHA256SUMS-macos.txt"
+
+      - name: Прикрепить артефакты к релизу
+        if: ${{ inputs.dry_run != 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            FileAnvil-*-macos-arm64.zip
+            SHA256SUMS-macos.txt
+          fail_on_unmatched_files: true
+
+  # ------------------------------------------------------------- Android ---
+  # APK через Chaquopy (Python внутри обычного Android-приложения):
+  # WebView + локальный HTTP-сервер (main_android.py) + SAF-выбор файлов.
+  # Три APK по ABI, как договорились: arm64-v8a, armeabi-v7a, x86.
+  # Без подписи издателя (debug-ключ) — установка «из неизвестных источников».
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Версия из тега (v0.2.0 -> 0.2.0)
+        run: |
+          t="${{ inputs.tag }}"
+          if [ -z "$t" ]; then t="$GITHUB_REF_NAME"; fi
+          case "$t" in
+            v*) v="${t#v}" ;;
+            *) echo "неожиданный тег: $t"; exit 1 ;;
+          esac
+          echo "VERSION=$v" >> "$GITHUB_ENV"
+          echo "TAG=$t" >> "$GITHUB_ENV"
+
+      - name: Гейт — версия config.py совпадает с тегом
+        run: |
+          python -c "import os; from app import config; expected = os.environ['VERSION']; assert config.APP_VERSION == expected, 'app/config.py ' + config.APP_VERSION + ' != tag ' + expected; print('version OK:', expected)"
+
+      - name: Собрать python-источники для APK
+        run: |
+          mkdir -p android/app/src/main/python
+          cp -r app android/app/src/main/python/
+          cp main_android.py android/app/src/main/python/
+          cp -r ui android/app/src/main/python/
+          cp LICENSE NOTICE android/app/src/main/python/
+          find android/app/src/main/python -name __pycache__ -type d -exec rm -rf {} + || true
+
+      - name: Сборка APK (arm64-v8a, armeabi-v7a, x86)
+        run: gradle -PappVersion="$VERSION" -p android assembleDebug --no-daemon
+
+      - name: Имена и контрольные суммы
+        run: |
+          mkdir -p dist-apk
+          ls android/app/build/outputs/apk/debug
+          for abi in arm64-v8a armeabi-v7a x86; do
+            src="android/app/build/outputs/apk/debug/app-$abi-debug.apk"
+            if [ ! -f "$src" ]; then echo "не найден $src"; exit 1; fi
+            cp "$src" "dist-apk/FileAnvil-$VERSION-$abi.apk"
+          done
+          sha256sum dist-apk/*.apk > "SHA256SUMS-android.txt"
+          cat "SHA256SUMS-android.txt"
+
+      - name: Прикрепить артефакты к релизу
+        if: ${{ inputs.dry_run != 'true' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          files: |
+            dist-apk/FileAnvil-*-arm64-v8a.apk
+            dist-apk/FileAnvil-*-armeabi-v7a.apk
+            dist-apk/FileAnvil-*-x86.apk
+            SHA256SUMS-android.txt
           fail_on_unmatched_files: true

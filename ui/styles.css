@@ -429,6 +429,30 @@ main {
   padding: 20px;
 }
 .modal.wide { width: min(620px, 100%); }
+
+/* Папка сохранения результата (0.4.0) */
+.radio-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 10px 0;
+  cursor: pointer;
+  flex-wrap: wrap;
+}
+.radio-row input { accent-color: var(--accent); width: 16px; height: 16px; }
+.outdir-path {
+  margin-left: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  font-size: 12px;
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .modal h3 { margin: 0 0 10px; font-size: 17px; }
 .modal p { margin: 0 0 14px; color: var(--text-dim); font-size: 14px; overflow-wrap: anywhere; }
 .modal-actions { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; margin-top: 6px; }

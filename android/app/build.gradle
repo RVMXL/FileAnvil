@@ -1,0 +1,63 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'com.chaquo.python'
+}
+
+// Версия приложения приходит из release.yml (-PappVersion=$VERSION).
+def appVersion = (project.findProperty("appVersion") ?: "0.4.0").toString()
+
+android {
+    namespace 'com.rvmxl.fileanvil'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId "com.rvmxl.fileanvil"
+        minSdk 24
+        targetSdk 34
+        versionCode 40
+        versionName appVersion
+    }
+
+    // Три APK по ABI (0.4.0): каждый — с собственным python/налями, чтобы
+    // ни один не превышал разумный размер; universal APK не собираем.
+    splits {
+        abi {
+            enable true
+            reset()
+            include 'arm64-v8a', 'armeabi-v7a', 'x86'
+            universalApk false
+        }
+    }
+
+    chaquopy {
+        defaultConfig {
+            version "3.11"
+            buildPython "python3"
+            // Чистый Python ставится из PyPI; пакеты с C-кодом — из
+            // собранных Chaquopy wheel (chaquo.com/maven). onnxruntime,
+            // PyMuPDF, cairosvg, pillow-heif/avif для Android нет —
+            // соответствующие функции приложения отключаются сами
+            // (engineManager: «автозагрузка не настроена», PDF: понятная
+            // ошибка ядра).
+            pip {
+                install "numpy==1.26.4"
+                install "pillow==10.4.0"
+                install "cryptography==42.0.8"
+                install "pypdf==4.3.1"
+                install "openpyxl==3.1.5"
+                install "python-docx==1.1.2"
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions { jvmTarget = '17' }
+}
+
+dependencies {
+    implementation 'androidx.activity:activity-ktx:1.9.3'
+}

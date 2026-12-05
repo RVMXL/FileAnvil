@@ -37,7 +37,13 @@ from typing import Dict, List, Optional, Sequence, Tuple, Union
 from .. import config
 from ..engineManager import engine_manager
 
-import fitz  # pymupdf
+try:                                    # PyMuPDF: ядро PDF; на сборках без него
+    import fitz                         # (Android) функции PDF отключаются
+except Exception as _exc:               # pragma: no cover — только Android
+    fitz = None
+    logging.getLogger("coreConverter").warning(
+        "PyMuPDF недоступен (%s): операции с PDF отключены", _exc)
+
 import numpy as np
 from PIL import Image, ImageOps
 from pypdf import PdfReader, PdfWriter, PasswordType
@@ -98,8 +104,16 @@ def _raise_needs_module(module_key: str) -> None:
 
 # ================================================================== PDF ======
 
+def _need_fitz() -> None:
+    """PDF-операции требуют PyMuPDF; на сборках без него — понятная ошибка."""
+    if fitz is None:
+        raise RuntimeError(
+            "Операции с PDF недоступны на этом устройстве: сборка без PyMuPDF")
+
+
 def _open_pdf(src: PathLike, password: Optional[str] = None) -> fitz.Document:
     """Открывает PDF; при наличии пароля аутентифицирует документ."""
+    _need_fitz()
     path = Path(src)
     if not path.is_file():
         raise FileNotFoundError(f"Файл не найден: {path}")
@@ -144,6 +158,7 @@ def _pages_arg(pages: Union[None, str, Sequence[int]], total: int) -> List[int]:
 def merge_pdfs(sources: Sequence[PathLike], out_path: PathLike,
                password: Optional[str] = None) -> Path:
     """Слияние нескольких PDF в один (порядок = порядок списка)."""
+    _need_fitz()
     if len(sources) < 2:
         raise ValueError("Для объединения нужно минимум два PDF-файла")
     result = fitz.open()
@@ -299,6 +314,7 @@ def pdf_to_images(src: PathLike, out_dir: Optional[PathLike] = None,
 
 def images_to_pdf(sources: Sequence[PathLike], out_path: PathLike) -> Path:
     """Картинки (PNG/JPG/WEBP/BMP/TIFF/SVG/...) -> один PDF, лист = картинка."""
+    _need_fitz()
     if not sources:
         raise ValueError("Не передано ни одного изображения")
     result = fitz.open()
@@ -900,6 +916,7 @@ def extract_text_from_image_or_pdf(
         lang: str = "ru+en",
         out_format: str = "txt",
         out_path: Optional[PathLike] = None,
+        out_dir: Optional[PathLike] = None,
         dpi: int = 300,
         force_ocr: bool = False,
         password: Optional[str] = None,
@@ -962,7 +979,7 @@ def extract_text_from_image_or_pdf(
         for i, t in enumerate(pages_text))
 
     result_path = _save_ocr_result(src_path, full_text, pages_text, pages_words,
-                                   out_format, out_path, dpi, password)
+                                   out_format, out_path, out_dir, dpi, password)
     seconds = round(time.monotonic() - started, 1)
     log.info("OCR '%s': страниц %d (распознано %d), символов %d, %.1f с",
              src_path.name, len(pages_text), ocr_pages, len(full_text), seconds)
@@ -979,11 +996,12 @@ def extract_text_from_image_or_pdf(
 
 def _save_ocr_result(src_path: Path, full_text: str, pages_text: List[str],
                      pages_words: List, out_format: str,
-                     out_path: Optional[PathLike], dpi: int,
+                     out_path: Optional[PathLike],
+                     out_dir: Optional[PathLike], dpi: int,
                      password: Optional[str]) -> Path:
     """Сохраняет результат OCR в выбранном формате."""
     stem = src_path.stem
-    parent = src_path.parent
+    parent = Path(out_dir) if out_dir else src_path.parent
 
     if out_format == "txt":
         out = Path(out_path) if out_path else parent / f"{stem}_ocr.txt"
@@ -1015,6 +1033,7 @@ def _save_ocr_result(src_path: Path, full_text: str, pages_text: List[str],
                 _insert_text_layer(doc[index], words, dpi, fontfile)
     else:
         img = _load_image(src_path)
+        _need_fitz()
         doc = fitz.open()
         rect_px = img.size
         page = doc.new_page(width=rect_px[0] * 72.0 / dpi,
@@ -1055,6 +1074,7 @@ def docs_to_pdf(src: PathLike, out_path: Optional[PathLike] = None) -> Path:
         raise ValueError(
             f"Формат «{path.suffix}» не поддерживается. Доступны: "
             + ", ".join(sorted(DOCS_PDF_EXTS)))
+    _need_fitz()
     doc = fitz.open(path)
     try:
         pdf_bytes = doc.convert_to_pdf()
@@ -1154,6 +1174,7 @@ def _table_cells(value) -> str:
 
 def convert_table(src: PathLike, target: str = "csv",
                   out_path: Optional[PathLike] = None,
+                  out_dir: Optional[PathLike] = None,
                   sheet: int = 1) -> Dict[str, object]:
     """
     Конвертация таблиц: XLSX -> CSV/TSV/JSON, CSV/TSV/JSON -> XLSX,
@@ -1192,7 +1213,8 @@ def convert_table(src: PathLike, target: str = "csv",
         # обрезаем пустые хвостовые колонки
         width = max((len(r) for r in rows if r), default=0)
         rows = [r + [""] * (width - len(r)) if r else [] for r in rows]
-        out = Path(out_path) if out_path else path.with_suffix(f".{target}")
+        out = Path(out_path) if out_path else (
+            (Path(out_dir) / path.name) if out_dir else path).with_suffix(f".{target}")
         out.parent.mkdir(parents=True, exist_ok=True)
         if target in {"csv", "tsv"}:
             import csv as _csv
@@ -1214,7 +1236,8 @@ def convert_table(src: PathLike, target: str = "csv",
         # CSV <-> TSV: тот же лист, другой разделитель (и нормализация BOM)
         records = _read_tabular_records(path)
         import csv as _csv
-        out = Path(out_path) if out_path else path.with_suffix(f".{target}")
+        out = Path(out_path) if out_path else (
+            (Path(out_dir) / path.name) if out_dir else path).with_suffix(f".{target}")
         out.parent.mkdir(parents=True, exist_ok=True)
         with open(out, "w", newline="", encoding="utf-8-sig") as fh:
             writer = _csv.writer(fh, delimiter="\t" if target == "tsv" else ",")
@@ -1239,7 +1262,8 @@ def convert_table(src: PathLike, target: str = "csv",
         for row in records["rows"]:
             ws.append([_coerce_cell(c) for c in row])
         _autofit_columns(ws)
-        out = Path(out_path) if out_path else path.with_suffix(".xlsx")
+        out = Path(out_path) if out_path else (
+            (Path(out_dir) / path.name) if out_dir else path).with_suffix(".xlsx")
         out.parent.mkdir(parents=True, exist_ok=True)
         wb.save(out)
         log.info("Таблица %s -> XLSX: %d строк", path.name, len(records["rows"]))
@@ -1436,7 +1460,8 @@ def _serialize_subtitles(cues: List[Tuple[float, float, str]], ext: str) -> str:
 
 
 def convert_subtitle(src: PathLike, target: str = "vtt",
-                     out_path: Optional[PathLike] = None) -> Path:
+                     out_path: Optional[PathLike] = None,
+                     out_dir: Optional[PathLike] = None) -> Path:
     """
     Конвертация субтитров: SRT -> VTT (веб-плееры), VTT -> SRT, SRT/VTT ->
     SBV (формат YouTube) и обратные направления. Таймкоды сохраняются
@@ -1453,7 +1478,8 @@ def convert_subtitle(src: PathLike, target: str = "vtt",
         raise ValueError(f"«{path.suffix}» не похож на файл субтитров "
                          f"(поддерживаются: {', '.join(sorted(SUBTITLE_EXTS))})")
     cues = _parse_subtitles(path.read_text(encoding="utf-8-sig"), path.suffix)
-    out = Path(out_path) if out_path else path.with_suffix(f".{target}")
+    out = Path(out_path) if out_path else (
+        (Path(out_dir) / path.name) if out_dir else path).with_suffix(f".{target}")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(_serialize_subtitles(cues, target), encoding="utf-8")
     log.info("Субтитры %s -> %s: %d реплик", path.name, target, len(cues))

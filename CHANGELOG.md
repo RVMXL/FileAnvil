@@ -8,7 +8,30 @@ Fixes after a release go out immediately as the next patch version
 (0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.3.7 — Sprint 5 (current; missing OCR lines)
+## 0.4.0 — Sprint 5 (current; save folder and more platforms)
+
+### Added: choosing the output folder
+- A "Folder" button in the header. By default results are saved next to
+  the source file (as before); any other folder can be picked — then all
+  results of all operations land there. The choice is remembered in the
+  settings, resetting brings the old behavior back. It works for every
+  operation: PDF, images, OCR, media, documents, books, tables,
+  subtitles. The CLI is unchanged (it already takes --out).
+
+### Added: Linux, macOS and Android builds
+- Linux (x64) and macOS (Apple Silicon) — portable PyInstaller builds
+  attached to the release; every platform's GUI stack is checked in CI by
+  the same smoke gate as Windows. On Linux, SVG input requires the
+  system libcairo2, everything else is inside the archive.
+- Android (beta): APKs for arm64-v8a, armeabi-v7a and x86 — Python is
+  embedded in the app (Chaquopy), the interface is the same and runs on
+  a local server; file picking uses the system dialog. Tables, images,
+  subtitles and PDF protection/unlocking work; OCR, Pandoc/FFmpeg/typst
+  and the rest of PDF operations are unavailable — the app tells so in
+  advance instead of crashing. The output folder on Android is the
+  app's own directory.
+
+## 0.3.7 — Sprint 5 (missing OCR lines)
 
 ### Fixed: the detector dropped whole text lines on dense pages
 - The text detector built into the recognition library (PP-OCRv4) on

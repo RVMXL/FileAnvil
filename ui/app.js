@@ -40,6 +40,17 @@ const I18N = {
     "canceled": "Операция отменена",
     "cancelNotSupported": "Эта операция не поддерживает отмену",
     "mockBadge": "Демо-режим: без Python-бэкенда",
+    "outdirTitle": "Папка сохранения результата",
+    "outdirPill": "Папка",
+    "outdirHint": "По умолчанию результат сохраняется рядом с исходным файлом. Можно выбрать другую папку — тогда все результаты будут появляться в ней.",
+    "outdirSrc": "Рядом с исходным файлом",
+    "outdirCustom": "Выбранная папка:",
+    "outdirNotChosen": "не выбрана",
+    "outdirPick": "Выбрать папку…",
+    "outdirReset": "Сбросить",
+    "outdirDone": "Готово",
+    "outdirSaved": "Результаты будут сохраняться в выбранную папку",
+    "outdirDefault": "Результаты будут сохраняться рядом с исходными файлами",
     "mockPicked": "В демо-режиме добавлен пример: {name}",
     "cat": { "pdf": "PDF", "images": "Изображения", "ocr": "OCR — распознавание текста", "media": "Видео и аудио (FFmpeg)", "docs": "Документы (Pandoc)", "books": "Книги и документы в PDF", "tables": "Таблицы (openpyxl)", "subs": "Субтитры" },
     "needModule": "нужен модуль",
@@ -175,6 +186,17 @@ const I18N = {
     "canceled": "Operation canceled",
     "cancelNotSupported": "This operation cannot be canceled",
     "mockBadge": "Demo mode: no Python backend",
+    "outdirTitle": "Output folder",
+    "outdirPill": "Folder",
+    "outdirHint": "By default results are saved next to the source file. You can pick another folder — then all results will go there.",
+    "outdirSrc": "Next to the source file",
+    "outdirCustom": "Selected folder:",
+    "outdirNotChosen": "not selected",
+    "outdirPick": "Choose folder…",
+    "outdirReset": "Reset",
+    "outdirDone": "Done",
+    "outdirSaved": "Results will be saved to the selected folder",
+    "outdirDefault": "Results will be saved next to the source files",
     "mockPicked": "Demo sample added: {name}",
     "cat": { "pdf": "PDF", "images": "Images", "ocr": "OCR — text recognition", "media": "Video & audio (FFmpeg)", "docs": "Documents (Pandoc)", "books": "Books & documents to PDF", "tables": "Tables (openpyxl)", "subs": "Subtitles" },
     "needModule": "module required",
@@ -432,7 +454,7 @@ const NEED_BY_CAT = { media: "ffmpeg", docs: "pandoc", ocr: "ocr_cyrillic" };
 
 /* ============================= 4. Bridge ================================ */
 
-let api = null;                 // pywebview.api или MockApi
+let api = null;                 // pywebview.api | HttpApi | MockApi
 let APP_STATE = null;           // ответ get_state(): версия, модули, настройки
 let MOCK = false;               // true — браузерный демо-режим
 
@@ -458,6 +480,53 @@ function acceptFor(group) {
 
 /* Демо-режим: интерфейс полностью живой, операции имитируются.
    Нужен для предпросмотра в браузере и для тестов вёрстки. */
+/* HTTP-мост для Android (0.4.0): тот же набор методов, что у pywebview.api,
+   но каждый вызов — POST /api/<метод> с JSON-массивом аргументов. События
+   (tool:*, module:*) интерфейс получает опросом GET /api/events. */
+async function httpCall(method, args) {
+  const r = await fetch("/api/" + method, { method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(args || []) });
+  if (!r.ok) throw new Error((await r.json()).error || ("HTTP " + r.status));
+  return r.json();
+}
+
+const HttpApi = {
+  get_state() { return httpCall("get_state"); },
+  install_module(m, f) { return httpCall("install_module", [m, !!f]); },
+  run_tool(t, p) { return httpCall("run_tool", [t, p]); },
+  cancel_run(id) { return httpCall("cancel_run", [id]); },
+  pick_files(g, m) { return httpCall("pick_files", [g, m !== false]); },
+  pick_save(n) { return httpCall("pick_save", [n || ""]); },
+  pick_folder() { return httpCall("pick_folder"); },
+  open_path(p, r) { return httpCall("open_path", [p, !!r]); },
+  file_info(p) { return httpCall("file_info", [p]); },
+  save_settings(th, lo, od) {
+    return httpCall("save_settings", [th, lo, od === undefined ? null : od]);
+  }
+};
+
+async function probeHttpApi(ms = 900) {
+  try {
+    const c = new AbortController();
+    const timer = setTimeout(() => c.abort(), ms);
+    const r = await fetch("/api/events", { signal: c.signal });
+    clearTimeout(timer);
+    return r.ok;
+  } catch (e) { return false; }
+}
+
+function startHttpEventPolling(intervalMs = 350) {
+  const tick = async () => {
+    try {
+      const evs = await (await fetch("/api/events")).json();
+      evs.forEach((ev) => window.__faDispatch(ev));
+    } catch (e) { /* сервер ещё не готов — продолжаем опрос */ }
+  };
+  setInterval(tick, intervalMs);
+  tick();
+}
+
 const MockApi = {
   _installed: new Set(["ocr_cyrillic"]),       // как в реальной установке
 
@@ -485,7 +554,8 @@ const MockApi = {
       app: { name: "FileAnvil", version: "0.3.0", sprint: 5 },
       platform: "browser",
       settings: { theme: localStorage.getItem("fa-theme") || "light",
-                  locale: localStorage.getItem("fa-locale") || "ru" },
+                  locale: localStorage.getItem("fa-locale") || "ru",
+                  output_dir: localStorage.getItem("fa-outdir") || "" },
       accept: FALLBACK_ACCEPT,
       modules: MockApi._modules()
     });
@@ -538,11 +608,15 @@ const MockApi = {
     return Promise.resolve(multiple ? files : [files[0]]);
   },
   pick_save(name) { return Promise.resolve("/mock/output/" + (name || "result")); },
+  pick_folder() { return Promise.resolve("/mock/output"); },
   open_path(path) { toast(`Mock open_path: ${path}`); return Promise.resolve(true); },
-  save_settings(theme, locale) {
+  save_settings(theme, locale, output_dir) {
     if (theme) localStorage.setItem("fa-theme", theme);
     if (locale) localStorage.setItem("fa-locale", locale);
-    return Promise.resolve({ theme, locale });
+    if (output_dir !== undefined && output_dir !== null) {
+      localStorage.setItem("fa-outdir", output_dir);
+    }
+    return Promise.resolve({ theme, locale, output_dir });
   }
 };
 
@@ -1188,7 +1262,26 @@ function openModal(id) {
 function closeModal() {
   if (moduleInstalling) return;        // установка идёт — окно не закрываем
   $("#modal-overlay").hidden = true;
-  ["modal-module", "modal-modules"].forEach((id) => { $("#" + id).hidden = true; });
+  ["modal-module", "modal-modules", "modal-outdir"].forEach((id) => { $("#" + id).hidden = true; });
+}
+
+/* ------------- папка сохранения результата (0.4.0) ---------------------- */
+
+function renderOutdirModal() {
+  const dir = (APP_STATE && APP_STATE.settings && APP_STATE.settings.output_dir) || "";
+  $("#outdir-src").checked = !dir;
+  $("#outdir-custom").checked = !!dir;
+  $("#outdir-path").textContent = dir || t("outdirNotChosen");
+}
+
+function applyOutdir(value) {
+  api.save_settings(null, null, value).then((s) => {
+    if (APP_STATE && APP_STATE.settings) {
+      APP_STATE.settings.output_dir = (s && s.output_dir) || "";
+    }
+    renderOutdirModal();
+    toast(value ? t("outdirSaved") : t("outdirDefault"));
+  }).catch((err) => toast(String(err), "error"));
 }
 
 /* ======================== 9. События от бриджа =========================== */
@@ -1273,6 +1366,19 @@ function bindEvents() {
 
   $("#modules-btn").addEventListener("click", () => { renderModulesModal(); openModal("modal-modules"); });
   $("#modules-close-btn").addEventListener("click", closeModal);
+  $("#outdir-btn").addEventListener("click", () => { renderOutdirModal(); openModal("modal-outdir"); });
+  $("#outdir-close-btn").addEventListener("click", closeModal);
+  $("#outdir-pick-btn").addEventListener("click", () => {
+    api.pick_folder().then((path) => { if (path) applyOutdir(path); });
+  });
+  $("#outdir-reset-btn").addEventListener("click", () => applyOutdir(""));
+  $("#outdir-src").addEventListener("change", () => applyOutdir(""));
+  $("#outdir-custom").addEventListener("change", () => {
+    api.pick_folder().then((path) => {
+      if (path) applyOutdir(path);
+      else renderOutdirModal();          // отмена в диалоге — состояние без изменений
+    });
+  });
   $("#modules-install-all-btn").addEventListener("click", installAllMissing);
   $("#module-install-btn").addEventListener("click", onModuleInstallClick);
   $("#module-cancel-btn").addEventListener("click", () => {
@@ -1364,6 +1470,9 @@ async function init() {
   const ok = await waitForBridge(1600);
   if (ok) {
     api = window.pywebview.api;
+  } else if (await probeHttpApi()) {
+    api = HttpApi;                       // Android: локальный HTTP-мост (0.4.0)
+    startHttpEventPolling();
   } else {
     MOCK = true;
     api = MockApi;

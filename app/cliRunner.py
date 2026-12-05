@@ -471,6 +471,7 @@ def _media_args(src: Path, dst: Path, target: str, quality: int,
 
 def convert_media(src: PathLike, target: str = "mp3",
                   out_path: Optional[PathLike] = None,
+                  out_dir: Optional[PathLike] = None,
                   quality: int = 7, fps: int = 12, width: int = 480,
                   progress_cb: Optional[ProgressCb] = None,
                   cancel_event: Optional[threading.Event] = None,
@@ -499,7 +500,8 @@ def convert_media(src: PathLike, target: str = "mp3",
     if not engine_manager.is_ready("ffmpeg"):
         _raise_needs_module("ffmpeg")
 
-    out = Path(out_path) if out_path else src_path.with_suffix(f".{target}")
+    out = Path(out_path) if out_path else (
+        (Path(out_dir) / src_path.name) if out_dir else src_path).with_suffix(f".{target}")
     out.parent.mkdir(parents=True, exist_ok=True)
 
     duration: Optional[float] = None
@@ -565,6 +567,7 @@ def _parse_time(value) -> float:
 
 
 def trim_media(src: PathLike, out_path: Optional[PathLike] = None,
+               out_dir: Optional[PathLike] = None,
                start: float = 0.0, end: Optional[float] = None,
                quality: int = 7,
                progress_cb: Optional[ProgressCb] = None,
@@ -591,7 +594,8 @@ def trim_media(src: PathLike, out_path: Optional[PathLike] = None,
         raise ValueError("Конец фрагмента должен быть позже начала")
 
     target = _container_for(src_path)
-    out = Path(out_path) if out_path else src_path.with_name(
+    out = Path(out_path) if out_path else (
+        (Path(out_dir) / src_path.name) if out_dir else src_path).with_name(
         f"{src_path.stem}_trimmed.{target}")
     out.parent.mkdir(parents=True, exist_ok=True)
 
@@ -615,6 +619,7 @@ def trim_media(src: PathLike, out_path: Optional[PathLike] = None,
 
 
 def normalize_volume(src: PathLike, out_path: Optional[PathLike] = None,
+                     out_dir: Optional[PathLike] = None,
                      progress_cb: Optional[ProgressCb] = None,
                      cancel_event: Optional[threading.Event] = None,
                      ) -> Dict[str, object]:
@@ -632,7 +637,8 @@ def normalize_volume(src: PathLike, out_path: Optional[PathLike] = None,
         _raise_needs_module("ffmpeg")
 
     target = _container_for(src_path)
-    out = Path(out_path) if out_path else src_path.with_name(
+    out = Path(out_path) if out_path else (
+        (Path(out_dir) / src_path.name) if out_dir else src_path).with_name(
         f"{src_path.stem}_normalized.{target}")
     out.parent.mkdir(parents=True, exist_ok=True)
 
@@ -723,6 +729,7 @@ def extract_frames(src: PathLike, out_dir: Optional[PathLike] = None,
 
 
 def make_slideshow(sources: Sequence[PathLike], out_path: Optional[PathLike] = None,
+                   out_dir: Optional[PathLike] = None,
                    duration: float = 3.0, fps: int = 30, width: int = 1920,
                    audio: Optional[PathLike] = None, quality: int = 7,
                    progress_cb: Optional[ProgressCb] = None,
@@ -749,7 +756,8 @@ def make_slideshow(sources: Sequence[PathLike], out_path: Optional[PathLike] = N
     width = max(256, min(3840, int(width or 1920)))
 
     first = paths[0]
-    out = Path(out_path) if out_path else first.with_name(
+    out = Path(out_path) if out_path else (
+        (Path(out_dir) / first.name) if out_dir else first).with_name(
         f"{first.parent.name or 'slideshow'}.mp4")
     if out.suffix.lower() != ".mp4":
         out = out.with_suffix(".mp4")
@@ -826,6 +834,7 @@ def _engine_env() -> Dict[str, str]:
 
 def convert_document(src: PathLike, target: str = "docx",
                      out_path: Optional[PathLike] = None,
+                     out_dir: Optional[PathLike] = None,
                      progress_cb: Optional[ProgressCb] = None,
                      cancel_event: Optional[threading.Event] = None,
                      ) -> Dict[str, object]:
@@ -860,7 +869,8 @@ def convert_document(src: PathLike, target: str = "docx",
                          f"Входные форматы: {', '.join(sorted(DOC_INPUT_EXTS))}")
 
     suffix = "pdf" if target == "pdf" else target
-    out = Path(out_path) if out_path else src_path.with_suffix(f".{suffix}")
+    out = Path(out_path) if out_path else (
+        (Path(out_dir) / src_path.name) if out_dir else src_path).with_suffix(f".{suffix}")
     out.parent.mkdir(parents=True, exist_ok=True)
 
     # 0.3.3: PDF — свой маршрут, Pandoc для docx/txt/md из него не нужен:

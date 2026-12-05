@@ -160,6 +160,12 @@ def _unique_dir(path: Path) -> Path:
     return path.with_name(f"{path.name}_{uuid.uuid4().hex[:6]}")
 
 
+def _out_dir_of(settings: Dict[str, str], src: Path) -> Path:
+    """Папка результата: выбранная (0.4.0) или рядом с исходным файлом."""
+    custom = settings.get("output_dir") or ""
+    return Path(custom) if custom and Path(custom).is_dir() else src.parent
+
+
 class Api:
     """JS API и диспетчер операций. Один экземпляр на всё приложение."""
 
@@ -168,6 +174,10 @@ class Api:
         self._runs: Dict[str, dict] = {}
         self._settings = self._load_settings()
         self._installing: set = set()   # модули, установка которых уже идёт
+        # Очередь событий для HTTP-моста (Android, 0.4.0): _emit кладёт сюда
+        # все события, когда окно не подключено; main_android раздаёт их JS.
+        import collections
+        self._event_queue: "collections.deque[dict]" = collections.deque(maxlen=500)
 
     # ------------------------------------------------------- окно и события -
 
@@ -175,7 +185,12 @@ class Api:
         """pywebview вызывает после create_window; без окна события не шлются."""
         self._window = window
 
+    def _out_dir(self, src: Path) -> Path:
+        """Папка результата: выбранная (0.4.0) или рядом с исходным файлом."""
+        return _out_dir_of(self._settings, src)
+
     def _emit(self, event: Dict[str, object]) -> None:
+        self._event_queue.append(dict(event))
         if self._window is None:
             return
         try:
@@ -183,6 +198,13 @@ class Api:
                 "window.__faDispatch(" + json.dumps(event, ensure_ascii=False) + ");")
         except Exception:
             log.exception("evaluate_js не сработал (окно закрыто?)")
+
+    def drain_events(self, limit: int = 100) -> List[dict]:
+        """Забирает накопленные события (HTTP-мост Android); пусто -> []."""
+        out: List[dict] = []
+        while self._event_queue and len(out) < limit:
+            out.append(self._event_queue.popleft())
+        return out
 
     # ---------------------------------------------------------- настройки ---
 
@@ -199,13 +221,29 @@ class Api:
         return {
             "theme": data.get("theme") if data.get("theme") in {"light", "dark"} else "light",
             "locale": data.get("locale") if data.get("locale") in {"ru", "en"} else "ru",
+            # Папка результата (0.4.0): "" — рядом с исходным файлом;
+            # путь — сохранять в выбранную папку. Несуществующий путь
+            # (например, с другого диска/машины) откатывается на "".
+            "output_dir": (data.get("output_dir")
+                           if data.get("output_dir")
+                           and Path(data["output_dir"]).is_dir() else ""),
         }
 
-    def save_settings(self, theme: str = None, locale: str = None) -> Dict[str, object]:
+    def save_settings(self, theme: str = None, locale: str = None,
+                      output_dir: str = None) -> Dict[str, object]:
         if theme in {"light", "dark"}:
             self._settings["theme"] = theme
         if locale in {"ru", "en"}:
             self._settings["locale"] = locale
+        if output_dir is not None:
+            # None — «не менялось», "" — сброс на «рядом с исходным»,
+            # иначе путь должен существовать (его выбирает pick_folder).
+            if str(output_dir) == "":
+                self._settings["output_dir"] = ""
+            elif Path(str(output_dir)).is_dir():
+                self._settings["output_dir"] = str(output_dir)
+            else:
+                raise ValueError(f"Папка не найдена: {output_dir}")
         try:
             config.SETTINGS_PATH.write_text(
                 json.dumps(self._settings, ensure_ascii=False, indent=2),
@@ -248,6 +286,14 @@ class Api:
         result = self._window.create_file_dialog(
             webview.SAVE_DIALOG, save_filename=default_name or "")
         return str(result) if result else None
+
+    def pick_folder(self) -> Optional[str]:
+        """Диалог выбора папки результата (0.4.0); None — отмена."""
+        if self._window is None:
+            return None
+        import webview
+        result = self._window.create_file_dialog(webview.FOLDER_DIALOG)
+        return str(result[0]) if result else None
 
     def open_path(self, path: str, reveal: bool = False) -> bool:
         """Открывает файл средством ОС; reveal=True — показать в проводнике."""
@@ -471,7 +517,7 @@ class Api:
 
     def _pdf_merge(self, params: dict, run_id: str) -> Dict[str, object]:
         files = self._require_files(params, "files", min_count=2, exts=PDF_EXTS)
-        out = _unique_path(files[0].parent / "merged.pdf")
+        out = _unique_path(self._out_dir(files[0]) / "merged.pdf")
         for i, _src in enumerate(files):
             self._emit({"type": "tool:progress", "run_id": run_id,
                         "percent": i / len(files) * 100,
@@ -482,7 +528,7 @@ class Api:
     def _pdf_split(self, params: dict) -> Dict[str, object]:
         (src,) = self._require_files(params, "file", exts=PDF_EXTS)
         ranges = str(params.get("ranges") or "").strip() or None
-        out_dir = _unique_dir(src.parent / f"{src.stem}_parts")
+        out_dir = _unique_dir(self._out_dir(src) / f"{src.stem}_parts")
         parts = split_pdf(src, out_dir, ranges=ranges)
         return {"outputs": [self._out_row(p) for p in parts]}
 
@@ -491,7 +537,7 @@ class Api:
         pages = str(params.get("pages") or "").strip()
         if not pages:
             raise ValueError("Укажите страницы для удаления, например 1,3-5")
-        out = _unique_path(src.parent / f"{src.stem}_edited.pdf")
+        out = _unique_path(self._out_dir(src) / f"{src.stem}_edited.pdf")
         delete_pages(src, pages, out)
         return {"outputs": [self._out_row(out)]}
 
@@ -499,14 +545,14 @@ class Api:
         (src,) = self._require_files(params, "file", exts=PDF_EXTS)
         angle = self._int(params, "angle", default=90)
         pages = str(params.get("pages") or "").strip() or None
-        out = _unique_path(src.parent / f"{src.stem}_rotated.pdf")
+        out = _unique_path(self._out_dir(src) / f"{src.stem}_rotated.pdf")
         rotate_pages(src, out, angle=int(angle), pages=pages)
         return {"outputs": [self._out_row(out)]}
 
     def _pdf_compress(self, params: dict) -> Dict[str, object]:
         (src,) = self._require_files(params, "file", exts=PDF_EXTS)
         level = str(params.get("level") or "medium")
-        out = _unique_path(src.parent / f"{src.stem}_compressed.pdf")
+        out = _unique_path(self._out_dir(src) / f"{src.stem}_compressed.pdf")
         stats = compress_pdf(src, out, level=level)
         return {"outputs": [self._out_row(out)], "stats": stats}
 
@@ -515,13 +561,13 @@ class Api:
         fmt = str(params.get("fmt") or "png").lower()
         dpi = self._int(params, "dpi", default=150, lo=72, hi=600)
         pages = str(params.get("pages") or "").strip() or None
-        out_dir = _unique_dir(src.parent / f"{src.stem}_images")
+        out_dir = _unique_dir(self._out_dir(src) / f"{src.stem}_images")
         images = pdf_to_images(src, out_dir, fmt=fmt, dpi=int(dpi), pages=pages)
         return {"outputs": [self._out_row(p) for p in images]}
 
     def _pdf_from_images(self, params: dict) -> Dict[str, object]:
         files = self._require_files(params, "files", min_count=1, exts=IMAGE_EXTS)
-        out = _unique_path(files[0].parent / "images.pdf")
+        out = _unique_path(self._out_dir(files[0]) / "images.pdf")
         images_to_pdf(files, out)
         return {"outputs": [self._out_row(out)]}
 
@@ -530,7 +576,7 @@ class Api:
         user_password = str(params.get("user_password") or "")
         if not user_password:
             raise ValueError("Укажите пароль")
-        out = _unique_path(src.parent / f"{src.stem}_protected.pdf")
+        out = _unique_path(self._out_dir(src) / f"{src.stem}_protected.pdf")
         protect_pdf(src, out, user_password=user_password,
                     owner_password=str(params.get("owner_password") or "") or None)
         return {"outputs": [self._out_row(out)]}
@@ -540,7 +586,7 @@ class Api:
         password = str(params.get("password") or "")
         if not password:
             raise ValueError("Укажите пароль файла")
-        out = _unique_path(src.parent / f"{src.stem}_unlocked.pdf")
+        out = _unique_path(self._out_dir(src) / f"{src.stem}_unlocked.pdf")
         decrypt_pdf(src, out, password=password)
         return {"outputs": [self._out_row(out)]}
 
@@ -560,9 +606,9 @@ class Api:
                         "percent": i / len(files) * 100,
                         "message": f"Конвертация {i + 1}/{len(files)}: {src.name}"})
             if src.suffix.lower().lstrip(".") == fmt:
-                out = _unique_path(src.with_name(f"{src.stem}_converted.{fmt}"))
+                out = _unique_path(self._out_dir(src) / f"{src.stem}_converted.{fmt}")
             else:
-                out = _unique_path(src.with_suffix(f".{fmt}"))
+                out = _unique_path(self._out_dir(src) / f"{src.stem}.{fmt}")
             convert_image(src, out, fmt=fmt, quality=int(quality), max_side=max_side)
             outputs.append(self._out_row(out))
         return {"outputs": outputs}
@@ -586,7 +632,7 @@ class Api:
             self._emit({"type": "tool:progress", "run_id": run_id,
                         "percent": i / len(files) * 100,
                         "message": f"Ресайз {i + 1}/{len(files)}: {src.name}"})
-            out = _unique_path(src.with_name(f"{src.stem}_resized{src.suffix}"))
+            out = _unique_path(self._out_dir(src) / f"{src.stem}_resized{src.suffix}")
             resize_image(src, out,
                          width=width if mode in {"width", "both"} else None,
                          height=height if mode in {"height", "both"} else None,
@@ -604,7 +650,7 @@ class Api:
             self._emit({"type": "tool:progress", "run_id": run_id,
                         "percent": i / len(files) * 100,
                         "message": f"Сжатие {i + 1}/{len(files)}: {src.name}"})
-            out = _unique_path(src.with_name(f"{src.stem}_compressed.webp"))
+            out = _unique_path(self._out_dir(src) / f"{src.stem}_compressed.webp")
             compress_image(src, out, quality=int(quality),
                            max_side=max_side or None)
             outputs.append(self._out_row(out))
@@ -621,7 +667,7 @@ class Api:
         quality = self._int(params, "quality", default=85, lo=1, hi=100)
         self._emit({"type": "tool:progress", "run_id": run_id, "percent": None,
                     "message": f"Сборка анимации ({len(files)} кадров)..."})
-        out = _unique_path(files[0].parent / f"animation.{fmt}")
+        out = _unique_path(self._out_dir(files[0]) / f"animation.{fmt}")
         images_to_animation(files, out, fmt=fmt, fps=int(fps), quality=int(quality))
         return {"outputs": [self._out_row(out)],
                 "stats": {"frames": len(files), "fps": int(fps)}}
@@ -639,7 +685,7 @@ class Api:
                     "message": "Распознавание текста (OCR)..."})
         result = extract_text_from_image_or_pdf(
             src, lang=lang, out_format=out_format, dpi=int(dpi),
-            force_ocr=force_ocr)
+            out_dir=self._out_dir(src), force_ocr=force_ocr)
         return {"outputs": [self._out_row(Path(result["path"]))],
                 "stats": {"pages": result["pages"], "ocr_pages": result["ocr_pages"],
                           "chars": result["chars"], "model": result["model"]}}
@@ -657,9 +703,10 @@ class Api:
         # mp4 -> mp4 перезаписал бы источник: направляем в <имя>_converted
         out = None
         if src.suffix.lower().lstrip(".") == target:
-            out = _unique_path(src.with_name(f"{src.stem}_converted.{target}"))
+            out = _unique_path(self._out_dir(src) / f"{src.stem}_converted.{target}")
         cancel = self._runs[run_id]["cancel_event"]
         result = convert_media(src, target=target, out_path=out,
+                               out_dir=self._out_dir(src),
                                quality=int(quality), fps=int(fps), width=int(width),
                                progress_cb=self._progress_cb(run_id),
                                cancel_event=cancel)
@@ -678,6 +725,7 @@ class Api:
         cancel = self._runs[run_id]["cancel_event"]
         result = trim_media(src, start=start, end=end,
                             quality=self._int(params, "quality", default=7, lo=1, hi=10),
+                            out_dir=self._out_dir(src),
                             progress_cb=self._progress_cb(run_id),
                             cancel_event=cancel)
         return {"outputs": [self._out_row(Path(result["path"]))],
@@ -690,6 +738,7 @@ class Api:
         (src,) = self._require_files(params, "file", exts=MEDIA_EXTS)
         cancel = self._runs[run_id]["cancel_event"]
         result = normalize_volume(src,
+                                  out_dir=self._out_dir(src),
                                   progress_cb=self._progress_cb(run_id),
                                   cancel_event=cancel)
         return {"outputs": [self._out_row(Path(result["path"]))],
@@ -723,6 +772,7 @@ class Api:
             fps=self._int(params, "fps", default=30, lo=1, hi=60),
             width=self._int(params, "width", default=1920, lo=256, hi=3840),
             audio=audio,
+            out_dir=self._out_dir(files[0]),
             quality=self._int(params, "quality", default=7, lo=1, hi=10),
             progress_cb=self._progress_cb(run_id),
             cancel_event=cancel)
@@ -738,9 +788,10 @@ class Api:
             raise ValueError(f"Целевой формат {target} не поддерживается")
         out = None
         if src.suffix.lower().lstrip(".") == target:
-            out = _unique_path(src.with_name(f"{src.stem}_converted.{target}"))
+            out = _unique_path(self._out_dir(src) / f"{src.stem}_converted.{target}")
         cancel = self._runs[run_id]["cancel_event"]
         result = convert_document(src, target=target, out_path=out,
+                                  out_dir=self._out_dir(src),
                                   progress_cb=self._progress_cb(run_id),
                                   cancel_event=cancel)
         return {"outputs": [self._out_row(Path(result["path"]))],
@@ -753,9 +804,10 @@ class Api:
         files = self._require_files(params, "files", min_count=1, exts=BOOKS_EXTS)
         outputs = []
         for src in files:
-            out = src.with_suffix(".pdf")
+            base = self._out_dir(src)
+            out = base / f"{src.stem}.pdf"
             if out.exists() and out.resolve() == src.resolve():
-                out = src.with_name(f"{src.stem}_converted.pdf")
+                out = base / f"{src.stem}_converted.pdf"
             # docs_to_pdf возвращает фактический путь (_unique_path мог его
             # переименовать) — в результат идёт именно он
             outputs.append(self._out_row(docs_to_pdf(src, _unique_path(out))))
@@ -770,8 +822,9 @@ class Api:
         ext = src.suffix.lower().lstrip(".")
         out = None
         if ext == target or (ext == "tsv" and target == "csv"):
-            out = _unique_path(src.with_name(f"{src.stem}_converted.{target}"))
+            out = _unique_path(self._out_dir(src) / f"{src.stem}_converted.{target}")
         result = convert_table(src, target=target, out_path=out,
+                               out_dir=self._out_dir(src),
                                sheet=int(sheet or 1))
         return {"outputs": [self._out_row(Path(result["path"]))],
                 "stats": {"rows": result["rows"], "cols": result["cols"],
@@ -786,9 +839,10 @@ class Api:
             raise ValueError(f"Целевой формат {target} не поддерживается")
         out = None
         if src.suffix.lower().lstrip(".") == target:
-            out = _unique_path(src.with_name(f"{src.stem}_converted.{target}"))
+            out = _unique_path(self._out_dir(src) / f"{src.stem}_converted.{target}")
         try:
-            result_path = convert_subtitle(src, target=target, out_path=out)
+            result_path = convert_subtitle(src, target=target, out_path=out,
+                                           out_dir=self._out_dir(src))
         except SubtitleError as exc:
             raise ValueError(str(exc)) from exc
         return {"outputs": [self._out_row(result_path)]}

@@ -81,6 +81,12 @@ if sys.platform == "win32":
                       "webview.platforms.edgechromium",
                       "webview.platforms.winforms_subprocess",
                       "clr"]
+elif sys.platform == "darwin":
+    # macOS: pywebview поверх PyObjC/Cocoa (0.4.0)
+    hiddenimports += ["webview.platforms.cocoa"]
+else:
+    # Linux: pywebview поверх Qt (pip PyQt6, без системных GTK-пакетов) (0.4.0)
+    hiddenimports += ["webview.platforms.qt", "qtpy"]
 
 a = Analysis(
     ["main.py"],
