@@ -8,7 +8,23 @@ Fixes after a release go out immediately as the next patch version
 (0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.3.4 — Sprint 5 (current; OCR text assembly)
+## 0.3.5 — Sprint 5 (current; OCR recognition model)
+
+### Changed: recognition model upgraded to PP-OCRv5
+- The OCR language pack is now built on cyrillic PP-OCRv5 (mobile version,
+  official ONNX conversion by PaddlePaddle) instead of PP-OCRv3. The model
+  reads small caps letterheads noticeably better, puts spaces inside lines,
+  and confuses capitals and Latin look-alikes less often; the difference is
+  largest on compressed and blurry scans.
+- The PP-OCRv5 character dictionary is embedded in the model's config file
+  and unpacked when the engine is first built — the pack no longer ships a
+  separate dictionary file. Pack size: ≈8 MB.
+- The pack is incompatible with the previous one: on first launch the app
+  will offer to reinstall the language pack. The old model files in the
+  models folder (cyrillic_PP-OCRv3_rec.onnx, cyrillic_dict.txt) are no
+  longer used and can be deleted.
+
+## 0.3.4 — Sprint 5 (OCR text assembly)
 
 ### Fixed: OCR reads two-column layouts in the right order
 - Recognition boxes were joined in raw detection order, so a letterhead

@@ -17,7 +17,7 @@ coreConverter — встроенное ядро конвертации (Спри
   * Субтитры (стандартная библиотека): SRT <-> VTT <-> SBV (0.3.0);
   * OCR (rapidocr_onnxruntime): распознавание русского и английского текста
     со сканов и фото. Для русского при первом обращении требуется языковой
-    пакет (cyrillic_PP-OCRv3_rec.onnx + cyrillic_dict.txt) в ./models —
+    пакет (cyrillic_PP-OCRv5_rec.onnx + cyrillic_dict.yml) в ./models —
     если его нет, выбрасывается NeedsModuleError с готовым текстом для
     модального окна, и интерфейс через engineManager.ensure() докачивает
     пакет, после чего обработка продолжается. Результат сохраняется
@@ -29,6 +29,7 @@ import io
 import json
 import logging
 import platform
+import re
 import time
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
@@ -486,8 +487,41 @@ def compress_image(src: PathLike, out_path: Optional[PathLike] = None,
 
 _OCR_STATE: Dict[str, object] = {"engine": None, "sig": None}
 
-OCR_RECOGNIZED_FILE = "cyrillic_PP-OCRv3_rec.onnx"
-OCR_DICT_FILE = "cyrillic_dict.txt"
+OCR_RECOGNIZED_FILE = "cyrillic_PP-OCRv5_rec.onnx"
+OCR_DICT_FILE = "cyrillic_dict.yml"
+
+
+def _rec_keys_path(keys: Path) -> str:
+    """
+    Путь к словарю символов rec-модели. У PP-OCRv5 словарь не поставляется
+    отдельным файлом — он встроен в inference.yml (character_dict) и
+    распаковывается в соседний .txt при первой сборке движка (0.3.5).
+    Формат YAML-списка разбирается без pyyaml — это плоские строки «- 'x'».
+    """
+    if keys.suffix != ".yml":
+        return str(keys)
+    out = keys.with_suffix(".txt")
+    if out.is_file() and out.stat().st_size > 0:
+        return str(out)
+    chars: List[str] = []
+    in_dict = False
+    for line in keys.read_text(encoding="utf-8").splitlines():
+        if re.match(r"^\s*character_dict:\s*$", line):
+            in_dict = True
+            continue
+        if not in_dict:
+            continue
+        m = re.match(r"^\s*-\s+(.*?)\s*$", line)
+        if not m:
+            break
+        ch = m.group(1)
+        if len(ch) >= 2 and ch[0] == ch[-1] and ch[0] in "'\"":
+            ch = ch[1:-1]
+        chars.append(ch if ch else " ")
+    out.write_text("\n".join(chars) + "\n", encoding="utf-8")
+    log.info("Словарь rec-модели распакован из %s: %d символов",
+             keys.name, len(chars))
+    return str(out)
 
 
 def _ensure_ocr_allowed(lang: str) -> None:
@@ -512,9 +546,10 @@ def _ocr_engine():
     from rapidocr_onnxruntime import RapidOCR
     engine = None
     if rec and keys:
+        keys_path = _rec_keys_path(keys)
         attempts = (
-            {"rec_model_path": str(rec), "rec_keys_path": str(keys)},   # rapidocr >=1.4
-            {"rec_model_path": str(rec), "rec_char_dict_path": str(keys)},  # 1.3.x
+            {"rec_model_path": str(rec), "rec_keys_path": keys_path},   # rapidocr >=1.4
+            {"rec_model_path": str(rec), "rec_char_dict_path": keys_path},  # 1.3.x
         )
         for kwargs in attempts:
             try:
@@ -536,7 +571,7 @@ def _ocr_engine():
 # невидимого слоя searchable PDF.
 _OCR_MIN_SCORE = 0.30
 
-# Латинские гомоглифы кириллицы. Модель cyrillic PP-OCRv3 — RU+EN, и похожие
+# Латинские гомоглифы кириллицы. Модель cyrillic PP-OCRv5 — RU+EN, и похожие
 # буквы в русских словах она нередко отдаёт латиницей («MIHИCTEPCTBO»,
 # «texничeской»). Таблица применяется только к словам, где уже есть
 # кириллица; чисто латинские токены (E-mail, kgeu.ru, http) не трогаются.
@@ -829,7 +864,7 @@ def extract_text_from_image_or_pdf(
         "ocr_pages": ocr_pages,
         "chars": len(full_text),
         "seconds": seconds,
-        "model": ("cyrillic_PP-OCRv3 (RU+EN)" if used_cyrillic
+        "model": ("cyrillic_PP-OCRv5 (RU+EN)" if used_cyrillic
                   else "встроенная rapidocr (EN+CN)"),
     }
 

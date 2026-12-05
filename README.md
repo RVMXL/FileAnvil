@@ -219,7 +219,7 @@ FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
 
 ## Releases
 
-- Versions: **0.1.0** → finished program, **0.2.0** → installer and the launch fix, **0.3.0** → conversion extensions (books to PDF, tables, subtitles, typst), **0.3.1** → interface fixes (start-up theme, module manager), **0.3.2** → start-up polish (theme background before first render, no console flashes), **0.3.3** → drag&drop from Explorer, result opening with visible errors, PDF as document-converter input, **0.3.4** → OCR text assembly (column reading order, word spacing, Cyrillic/Latin look-alikes, confidence floor).
+- Versions: **0.1.0** → finished program, **0.2.0** → installer and the launch fix, **0.3.0** → conversion extensions (books to PDF, tables, subtitles, typst), **0.3.1** → interface fixes (start-up theme, module manager), **0.3.2** → start-up polish (theme background before first render, no console flashes), **0.3.3** → drag&drop from Explorer, result opening with visible errors, PDF as document-converter input, **0.3.4** → OCR text assembly (column reading order, word spacing, Cyrillic/Latin look-alikes, confidence floor), **0.3.5** → recognition model upgraded to PP-OCRv5 (language pack reinstall on first launch).
 - Every release ships the Windows installer `FileAnvil-<version>-win64-setup.exe`
   (x64) and `SHA256SUMS.txt`; GitHub also attaches the source archives
   automatically.
@@ -236,3 +236,13 @@ FA_CONSOLE=1 pyinstaller FileAnvil.spec    # Windows: set FA_CONSOLE=1
 
 [Apache-2.0](LICENSE) © 2026 RVMXL. Third-party components and their licenses
 are listed in [NOTICE](NOTICE).
+
+## Support
+
+If the project turned out to be useful, you can support the author:
+
+* **USDT (TRC-20):** `TCq2uVAyJXj8nhA9vZuE1PPMCVq7zVKUo6`
+* **TON / USDT (TON):** `UQCgJWZwDLIZ9DTHslrPIFtrx1grTxR1I9Hm1hlnnlVtkTnG`
+* **Monero (XMR):** `47bFVBzXMreKg4TFyFWrS6DPGG762dDnb23a2brw7pXxAHztfBBh1EKjTbCNDmUe4i6TsiLjBVB46b9NYZhJ4hL8QhP5oRy`
+* **Bitcoin (BTC):** `bc1qax6cc08q5p0l944de4kapnangzw69nuzd9f53e`
+* **Ethereum (ETH):** `0x72f0d50a7b88cc10D48015135215A2b1BD81AD0E`

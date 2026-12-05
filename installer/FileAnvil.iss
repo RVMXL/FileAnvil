@@ -1,12 +1,12 @@
 ; FileAnvil — установщик Windows (Inno Setup 6).
-; Сборка: iscc installer\FileAnvil.iss /DAPP_VERSION=0.3.4
+; Сборка: iscc installer\FileAnvil.iss /DAPP_VERSION=0.3.5
 ; (версия подставляется из release.yml; без параметра — значение по умолчанию).
 ; Источник файлов: dist\FileAnvil\* — результат PyInstaller (release.yml перед
 ; упаковкой кладёт рядом с exe FileAnvil.exe.config, LICENSE, NOTICE, README).
 
 #define MyAppName "FileAnvil"
 #ifndef APP_VERSION
-#define APP_VERSION "0.3.4"
+#define APP_VERSION "0.3.5"
 #endif
 #define MyAppPublisher "RVMXL"
 #define MyAppURL "https://github.com/RVMXL/FileAnvil"

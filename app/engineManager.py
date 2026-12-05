@@ -193,23 +193,23 @@ MODULES: Dict[str, ModuleSpec] = {
         title="Языковой пакет OCR (русский + английский)",
         purpose="Для распознавания русского текста нужно загрузить языковой "
                 "пакет OCR",
-        approx_size_mb=9.1,
-        model_files=["cyrillic_PP-OCRv3_rec.onnx", "cyrillic_dict.txt"],
+        approx_size_mb=8.1,
+        model_files=["cyrillic_PP-OCRv5_rec.onnx", "cyrillic_dict.yml"],
         sources={
-            # Кириллические веса PaddleOCR cyrillic_PP-OCRv3 в формате ONNX
-            # (конверсия RapidOCR) + словарь символов. Зеркало словаря —
-            # официальный репозиторий PaddleOCR.
+            # Кириллические веса PaddleOCR cyrillic_PP-OCRv5 (mobile) в
+            # формате ONNX — официальная конверсия PaddlePaddle (0.3.5).
+            # Словарь символов в пакет не входит отдельным файлом: он
+            # встроен в inference.yml (character_dict) и распаковывается
+            # при первой сборке движка (coreConverter._rec_keys_path).
             "windows": lambda: [
-                {"kind": "file", "save_as": "cyrillic_PP-OCRv3_rec.onnx",
-                 "mirrors": ["https://huggingface.co/deepghs/paddleocr/resolve/main/"
-                             "rec/cyrillic_PP-OCRv3_rec/model.onnx"]},
-                {"kind": "file", "save_as": "cyrillic_dict.txt",
-                 "mirrors": [
-                     "https://huggingface.co/deepghs/paddleocr/resolve/main/"
-                     "rec/cyrillic_PP-OCRv3_rec/dict.txt",
-                     "https://raw.githubusercontent.com/PaddlePaddle/PaddleOCR/main/"
-                     "ppocr/utils/dict/cyrillic_dict.txt",
-                 ]},
+                {"kind": "file", "save_as": "cyrillic_PP-OCRv5_rec.onnx",
+                 "mirrors": ["https://huggingface.co/PaddlePaddle/"
+                             "cyrillic_PP-OCRv5_mobile_rec_onnx/resolve/main/"
+                             "inference.onnx"]},
+                {"kind": "file", "save_as": "cyrillic_dict.yml",
+                 "mirrors": ["https://huggingface.co/PaddlePaddle/"
+                             "cyrillic_PP-OCRv5_mobile_rec_onnx/resolve/main/"
+                             "inference.yml"]},
             ],
         },
     ),
