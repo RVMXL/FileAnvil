@@ -209,7 +209,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libcairo2
 
       - name: Зависимости
-        run: python -m pip install --quiet -r requirements.txt pyqt6
+        run: python -m pip install --quiet -r requirements.txt qtpy PyQt6 PyQt6-WebEngine
 
       - name: PyInstaller (one-dir)
         run: pyinstaller FileAnvil.spec --noconfirm --clean
