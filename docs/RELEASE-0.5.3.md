@@ -2,7 +2,7 @@
 
 [Русский](https://github.com/RVMXL/FileAnvil/blob/main/docs/RELEASE-0.5.3.ru.md) | English
 
-Minor release of Sprint 6. Two changes, both Android-related and both
+Minor release. Two changes, both Android-related and both
 user-requested.
 
 ## 1. Android updates install over
@@ -16,9 +16,6 @@ repository secrets:
 - all versions 0.5.3+ share one signature — "install over" works;
 - **0.5.0–0.5.2 cannot be updated over** (different signature): uninstall
   once, install 0.5.3, and future updates will install over.
-- The key lives in GitHub Secrets (ANDROID_KEYSTORE_BASE64,
-  ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS = `fileanvil`,
-  ANDROID_KEY_PASSWORD); the owner keeps a local backup copy.
 
 ## 2. Platform-unavailable tools are hidden
 
