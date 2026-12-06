@@ -88,12 +88,25 @@ class _Handler(BaseHTTPRequestHandler):
         if path.startswith("/ui/"):
             self._serve_ui(path[len("/ui/"):])
             return
+        # 0.5.1: index.html ссылается на styles.css/app.js относительно
+        # корня (на десктопе pywebview разруливает это сам), поэтому WebView
+        # грузит http://127.0.0.1:8395/styles.css — отдаём файлы ./ui и без
+        # префикса /ui/; несуществующие пути уйдут в 404 из _serve_ui.
+        if path.startswith("/") and len(path) > 1:
+            self._serve_ui(path.lstrip("/"))
+            return
         self._json(404, {"error": f"нет маршрута: {path}"})
 
     def _serve_ui(self, name: str) -> None:
         from app import config
-        target = (config.UI_DIR / name).resolve()
-        if not str(target).startswith(str(config.UI_DIR.resolve())) or not target.is_file():
+        root = config.UI_DIR.resolve()
+        target = (root / name).resolve()
+        try:
+            target.relative_to(root)                   # только внутри ./ui
+        except ValueError:
+            self._json(404, {"error": "файл не найден"})
+            return
+        if not target.is_file():
             self._json(404, {"error": "файл не найден"})
             return
         self._send(200, target.read_bytes(),

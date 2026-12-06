@@ -8,7 +8,21 @@ Fixes after a release go out immediately as the next patch version
 (0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.5.0 — Sprint 6 (current; OCR and PDF on Android)
+## 0.5.1 — Sprint 6 (current; Android interface fix)
+
+### Fixed
+- On Android the interface rendered unstyled and scriptless: index.html
+  references styles.css/app.js relative to the root, while the server only
+  answered paths with the /ui/ prefix — ./ui static is now served without
+  the prefix too (unknown paths still 404). Desktop is unaffected: there
+  pywebview handled relative paths itself.
+
+### Security
+- CodeQL py/path-injection in _serve_ui (3 alerts) closed with a
+  relative_to containment check against ./ui instead of a string
+  startswith.
+
+## 0.5.0 — Sprint 6 (OCR and PDF on Android)
 
 ### Added: OCR on Android via embedded Tesseract
 - rus+eng languages are packed into the APK (tessdata_fast, ~8 MB) —

@@ -50,15 +50,19 @@ config — общие константы и пути проекта FileAnvil.
             встроенный Tesseract (rus+eng, tessdata в APK, без докачки),
             PDF-операции через pdfLite (pypdf + pypdfium2: слияние,
             диапазоны, удаление страниц, поворот, сжатие, PDF в картинки,
-            картинки в PDF).
+            картинки в PDF);
+    0.5.1 — Спринт 6: исправление Android-интерфейса — styles.css/app.js
+            не загружались (относительные ссылки при загрузке корня /),
+            статика ./ui отдаётся и без префикса /ui/; path-injection в
+            _serve_ui закрыт проверкой relative_to (CodeQL).
 """
 import sys
 from pathlib import Path
 
 APP_NAME = "FileAnvil"
 
-# Текущая версия — Спринт 6, минор 0.5.0 (OCR и PDF на Android).
-APP_VERSION = "0.5.0"
+# Текущая версия — Спринт 6, патч 0.5.1 (интерфейс Android + CodeQL).
+APP_VERSION = "0.5.1"
 APP_SPRINT = 6
 
 if getattr(sys, "frozen", False):
