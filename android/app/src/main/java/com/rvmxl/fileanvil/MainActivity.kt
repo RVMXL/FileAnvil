@@ -164,9 +164,9 @@ class MainActivity : ComponentActivity() {
             val iterator = api.resultIterator ?: return textOnly(api, bitmap)
             iterator.begin()
             do {
-                val rect = iterator.getBoundingRect(TessBaseAPI.RIL_WORD)
-                val word = iterator.getUTF8Text(TessBaseAPI.RIL_WORD)
-                val conf = iterator.confidence(TessBaseAPI.RIL_WORD)
+                val rect = iterator.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_WORD)
+                val word = iterator.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_WORD)
+                val conf = iterator.confidence(TessBaseAPI.PageIteratorLevel.RIL_WORD)
                 if (rect != null && !word.isNullOrBlank()) {
                     val item = org.json.JSONObject()
                     item.put("box", listOf(
@@ -178,7 +178,7 @@ class MainActivity : ComponentActivity() {
                     item.put("score", conf)
                     words.put(item)
                 }
-            } while (iterator.next(TessBaseAPI.RIL_WORD))
+            } while (iterator.next(TessBaseAPI.PageIteratorLevel.RIL_WORD))
             iterator.delete()
         } finally {
             bitmap.recycle()
