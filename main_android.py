@@ -14,10 +14,12 @@ APK собирается через Chaquopy (android/): MainActivity запус
 MainActivity (Chaquopy java-мост), выбранные документы копируются в кэш
 приложения, дальше ядро работает с обычными путями.
 
-Особенности сборки Android (честно отражены в интерфейсе и заметках релиза):
-OCR (нужен onnxruntime), Pandoc/FFmpeg/typst (системные бинарники) и PDF
-(нужен PyMuPDF) недоступны — engineManager сообщает «автозагрузка для этой
-ОС не настроена», PDF-операции ядра дают понятную ошибку.
+OCR (0.5.0) — через Tesseract4Android: tessdata rus+eng лежат в ассетах
+APK и копируются при первом использовании; вызов TessBaseAPI из Python
+идёт через Chaquopy java-мост (MainActivity.tessRecognizeBlocking).
+PDF-операции — через pdfLite (pypdf + pypdfium2). Недоступны на Android:
+Pandoc/FFmpeg/typst (системные бинарники), searchable_pdf, книги в PDF и
+SVG (нужны PyMuPDF/cairosvg) — приложение сообщает об этом заранее.
 """
 from __future__ import annotations
 

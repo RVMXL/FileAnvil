@@ -35,7 +35,8 @@ from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple, Union
 
 from .. import config
-from ..engineManager import engine_manager
+from ..engineManager import engine_manager, PLATFORM
+from . import pdfLite
 
 try:                                    # PyMuPDF: ядро PDF; на сборках без него
     import fitz                         # (Android) функции PDF отключаются
@@ -73,6 +74,10 @@ except Exception as _exc:               # pragma: no cover — сборка бе
         "pillow-avif-plugin недоступен (%s): AVIF не будет читаться", _exc)
 
 log = logging.getLogger("coreConverter")
+
+# Android (0.5.0): OCR через Tesseract4Android, PDF-операции через pdfLite
+# (pypdf + pypdfium2) — см. функции ниже; флаг по платформе из engineManager.
+_ANDROID = PLATFORM == "android"
 
 PathLike = Union[str, Path]
 
@@ -158,7 +163,8 @@ def _pages_arg(pages: Union[None, str, Sequence[int]], total: int) -> List[int]:
 def merge_pdfs(sources: Sequence[PathLike], out_path: PathLike,
                password: Optional[str] = None) -> Path:
     """Слияние нескольких PDF в один (порядок = порядок списка)."""
-    _need_fitz()
+    if fitz is None:                       # 0.5.0: сборка без PyMuPDF — pdfLite
+        return pdfLite.merge_pdfs(sources, out_path, password)
     if len(sources) < 2:
         raise ValueError("Для объединения нужно минимум два PDF-файла")
     result = fitz.open()
@@ -181,6 +187,8 @@ def split_pdf(src: PathLike, out_dir: Optional[PathLike] = None,
     (<имя>_p001.pdf); ranges='1-3,5' — каждый диапазон в свой файл
     (<имя>_part01.pdf). Возвращает список созданных файлов.
     """
+    if fitz is None:                       # 0.5.0: сборка без PyMuPDF — pdfLite
+        return pdfLite.split_pdf(src, out_dir, ranges, password)
     out = Path(out_dir) if out_dir else Path(src).parent
     out.mkdir(parents=True, exist_ok=True)
     stem = Path(src).stem
@@ -212,6 +220,8 @@ def split_pdf(src: PathLike, out_dir: Optional[PathLike] = None,
 def delete_pages(src: PathLike, pages: Union[str, Sequence[int]],
                  out_path: PathLike, password: Optional[str] = None) -> Path:
     """Удаление страниц: pages='1,3-5' или список 0-базных индексов."""
+    if fitz is None:                       # 0.5.0: сборка без PyMuPDF — pdfLite
+        return pdfLite.delete_pages(src, pages, out_path, password)
     with _open_pdf(src, password) as doc:
         total = doc.page_count
         doomed = set(_pages_arg(pages, total))
@@ -230,6 +240,8 @@ def rotate_pages(src: PathLike, out_path: PathLike, angle: int = 90,
                  pages: Union[None, str, Sequence[int]] = None,
                  password: Optional[str] = None) -> Path:
     """Поворот страниц на 90/180/270 (angle=-90 эквивалентен 270)."""
+    if fitz is None:                       # 0.5.0: сборка без PyMuPDF — pdfLite
+        return pdfLite.rotate_pages(src, out_path, angle, pages, password)
     if angle % 90 != 0:
         raise ValueError("Угол поворота должен быть кратен 90")
     with _open_pdf(src, password) as doc:
@@ -261,6 +273,8 @@ def compress_pdf(src: PathLike, out_path: PathLike, level: str = "medium",
     """
     if level not in COMPRESS_LEVELS:
         raise ValueError(f"level должен быть одним из {list(COMPRESS_LEVELS)}")
+    if fitz is None:                       # 0.5.0: сборка без PyMuPDF — pdfLite
+        return pdfLite.compress_pdf(src, out_path, level, password)
     src_path, out = Path(src), Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
 
@@ -291,6 +305,8 @@ def pdf_to_images(src: PathLike, out_dir: Optional[PathLike] = None,
                   pages: Union[None, str, Sequence[int]] = None,
                   password: Optional[str] = None) -> List[Path]:
     """Рендер страниц PDF в PNG/JPG/WEBP (<имя>_p001.png и т.д.)."""
+    if fitz is None:                       # 0.5.0: сборка без PyMuPDF — pdfLite
+        return pdfLite.pdf_to_images(src, out_dir, fmt, dpi, pages, password)
     fmt = fmt.lower().strip(".")
     if fmt not in {"png", "jpg", "jpeg", "webp"}:
         raise ValueError("Поддерживаются форматы png, jpg, webp")
@@ -314,6 +330,8 @@ def pdf_to_images(src: PathLike, out_dir: Optional[PathLike] = None,
 
 def images_to_pdf(sources: Sequence[PathLike], out_path: PathLike) -> Path:
     """Картинки (PNG/JPG/WEBP/BMP/TIFF/SVG/...) -> один PDF, лист = картинка."""
+    if fitz is None:                       # 0.5.0: сборка без PyMuPDF — pdfLite
+        return pdfLite.images_to_pdf(sources, out_path)
     _need_fitz()
     if not sources:
         raise ValueError("Не передано ни одного изображения")
@@ -550,6 +568,8 @@ def _rec_keys_path(keys: Path) -> str:
 
 def _ensure_ocr_allowed(lang: str) -> None:
     """Если запрошен русский, а языкового пакета нет — модальное окно установки."""
+    if _ANDROID:
+        return      # 0.5.0: на Android rus+eng встроены в Tesseract (в APK)
     if "ru" in lang and engine_manager.model_path(OCR_RECOGNIZED_FILE) is None:
         _raise_needs_module("ocr_cyrillic")
 
@@ -814,14 +834,51 @@ def _ocr_page_text(words: Sequence[Tuple[List[List[float]], str, float]]) -> str
     return "\n".join(_reading_order(items, median_h))
 
 
-def _ocr_image(img: Image.Image) -> Tuple[str, List[Tuple[List[List[float]], str, float]]]:
+def _tesseract_ocr(img: "Image.Image", lang: str) -> list:
+    """
+    OCR через Tesseract4Android (0.5.0): Java TessBaseAPI вызывается из Python
+    через Chaquopy java-мост; tessdata (rus+eng, tessdata_fast) лежит в
+    ассетах APK и копируется приложением в приватный каталог. Возвращает
+    rapidocr-совместимые кортежи (бокс 4 точки, текст, score 0..1).
+    """
+    import json as _json
+    import os as _os
+    import tempfile as _tempfile
+    from java import jclass                # Chaquopy: есть только на Android
+    activity = jclass("com.rvmxl.fileanvil.MainActivity").getInstance()
+    if activity is None:
+        raise RuntimeError("OCR недоступен: приложение не запущено")
+    langs = "+".join({"ru": "rus", "en": "eng"}.get(part, part)
+                     for part in lang.split("+") if part) or "eng"
+    tmp = _tempfile.NamedTemporaryFile(suffix=".png", delete=False)
+    tmp.close()
+    try:
+        img.save(tmp.name, format="PNG")
+        raw = activity.tessRecognizeBlocking(tmp.name, langs)
+    finally:
+        _os.unlink(tmp.name)
+    data = _json.loads(raw)
+    out: list = []
+    for item in data.get("words", []):
+        out.append(([[float(x), float(y)] for x, y in item["box"]],
+                    str(item["text"]), float(item["score"]) / 100.0))
+    return out
+
+
+def _ocr_image(img: Image.Image,
+               lang: str = "") -> Tuple[str, List[Tuple[List[List[float]], str, float]]]:
     """OCR одного растра. Возвращает (текст, слова с координатами боксов в пикселях)."""
     bgr = np.asarray(img.convert("RGB"))[:, :, ::-1]      # OpenCV ждёт BGR
-    result, _elapsed = _ocr_engine()(bgr)
-    if result:
-        result = _union_second_det(bgr, result)
-    if not result:
-        return "", []
+    if _ANDROID:                            # 0.5.0: Tesseract вместо rapidocr
+        result = _tesseract_ocr(img, lang)
+        if not result:
+            return "", []
+    else:
+        result, _elapsed = _ocr_engine()(bgr)
+        if result:
+            result = _union_second_det(bgr, result)
+        if not result:
+            return "", []
     words: List[Tuple[List[List[float]], str, float]] = []
     for item in result:
         box, text, score = item[0], str(item[1]), float(item[2])
@@ -952,23 +1009,37 @@ def extract_text_from_image_or_pdf(
     used_cyrillic = engine_manager.model_path(OCR_RECOGNIZED_FILE) is not None
 
     if src_path.suffix.lower() == ".pdf":
-        with _open_pdf(src_path, password) as doc:
-            for page in doc:
-                embedded = page.get_text("text").strip()
+        if fitz is None:               # 0.5.0: Android — рендер через pypdfium2
+            from .pdfLite import iter_pdf_pages
+            for img, embedded in iter_pdf_pages(src_path, dpi=dpi,
+                                                password=password):
                 if embedded and not force_ocr and len(embedded) > 100:
                     # На странице уже есть текстовый слой — OCR не нужен
                     pages_text.append(embedded)
                     pages_words.append(None)
                     continue
-                pix = page.get_pixmap(dpi=dpi, alpha=False)
-                img = Image.open(io.BytesIO(pix.tobytes("png")))
-                text, words = _ocr_image(img)
+                text, words = _ocr_image(img, lang)
                 pages_text.append(text)
                 pages_words.append(words)
                 ocr_pages += 1
+        else:
+            with _open_pdf(src_path, password) as doc:
+                for page in doc:
+                    embedded = page.get_text("text").strip()
+                    if embedded and not force_ocr and len(embedded) > 100:
+                        # На странице уже есть текстовый слой — OCR не нужен
+                        pages_text.append(embedded)
+                        pages_words.append(None)
+                        continue
+                    pix = page.get_pixmap(dpi=dpi, alpha=False)
+                    img = Image.open(io.BytesIO(pix.tobytes("png")))
+                    text, words = _ocr_image(img, lang)
+                    pages_text.append(text)
+                    pages_words.append(words)
+                    ocr_pages += 1
     elif src_path.suffix.lower() in READ_EXTENSIONS:
         img = _load_image(src_path)
-        text, words = _ocr_image(img)
+        text, words = _ocr_image(img, lang)
         pages_text, pages_words = [text], [words]
         ocr_pages = 1
     else:
@@ -989,8 +1060,9 @@ def extract_text_from_image_or_pdf(
         "ocr_pages": ocr_pages,
         "chars": len(full_text),
         "seconds": seconds,
-        "model": ("cyrillic_PP-OCRv5 (RU+EN)" if used_cyrillic
-                  else "встроенная rapidocr (EN+CN)"),
+        "model": ("Tesseract (rus+eng)" if _ANDROID else
+                  ("cyrillic_PP-OCRv5 (RU+EN)" if used_cyrillic
+                   else "встроенная rapidocr (EN+CN)")),
     }
 
 
@@ -1022,6 +1094,10 @@ def _save_ocr_result(src_path: Path, full_text: str, pages_text: List[str],
         return out
 
     # searchable_pdf: невидимый текстовый слой поверх исходных страниц
+    if fitz is None:                       # 0.5.0: без PyMuPDF не построить слой
+        raise ValueError(
+            "Формат searchable_pdf недоступен на этом устройстве "
+            "(нужен PyMuPDF): доступны txt и docx")
     fontfile = _find_cyrillic_font()
     if fontfile is None:
         log.warning("Не найден системный TTF с кириллицей — русский текстовый "

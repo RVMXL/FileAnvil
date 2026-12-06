@@ -8,7 +8,29 @@ Fixes after a release go out immediately as the next patch version
 (0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.4.0 — Sprint 5 (current; save folder and more platforms)
+## 0.5.0 — Sprint 6 (current; OCR and PDF on Android)
+
+### Added: OCR on Android via embedded Tesseract
+- rus+eng languages are packed into the APK (tessdata_fast, ~8 MB) —
+  recognition of scans and photos works offline, without downloading a
+  language pack. The result goes through the same pipeline as on desktop:
+  XY-cut reading order, saving to txt/docx. PDF input for OCR works via
+  pypdfium2 rendering.
+- The recognition model is reported as "Tesseract (rus+eng)".
+
+### Added: PDF operations on Android via pdfLite
+- Merging, splitting by ranges, deleting and rotating pages, compression
+  (medium/strong — page re-render, like on desktop), PDF to images and
+  images to PDF are implemented on pypdf + pypdfium2 and work on Android
+  without PyMuPDF.
+- Android limitations: searchable_pdf and books/documents to PDF require
+  PyMuPDF and remain unavailable; PDF rendering (pdfium) is not built for
+  the x86 ABI — in the x86 build the affected functions report it in
+  advance.
+- Media (FFmpeg), documents (Pandoc/typst) and SVG stay unavailable —
+  there are no suitable offline alternatives for Android.
+
+## 0.4.0 — Sprint 5 (save folder and more platforms)
 
 ### Added: choosing the output folder
 - A "Folder" button in the header. By default results are saved next to

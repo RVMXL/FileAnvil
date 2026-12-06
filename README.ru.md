@@ -146,11 +146,14 @@ txt, rtf, odt, latex, rst, mediawiki — и **pdf** через модуль typs
 **Linux x64 / macOS (Apple Silicon, 0.4.0):** портативные сборки PyInstaller
 в `FileAnvil-<версия>-linux64.tar.gz` / `FileAnvil-<версия>-macos-arm64.zip` —
 распакуйте и запустите бинарник `FileAnvil` внутри (в Linux для SVG-входа
-потребуется `sudo apt install libcairo2`). Android (бета): 
+потребуется `sudo apt install libcairo2`). Android (0.5.0): 
 `FileAnvil-<версия>-<abi>.apk` (arm64-v8a / armeabi-v7a / x86) — тот же
-интерфейс поверх локального сервера; на Android работают таблицы, картинки,
-субтитры и защита/разблокировка PDF, а OCR, Pandoc/FFmpeg/typst и остальные
-PDF-операции недоступны.
+интерфейс поверх локального сервера. На Android работают: OCR сканов и
+фото (Tesseract, rus+eng встроены в APK), PDF (слияние, разделение,
+удаление/поворот страниц, сжатие, PDF в картинки и обратно), картинки,
+таблицы, субтитры, защита/разблокировка PDF. Недоступны: медиа (FFmpeg),
+документы (Pandoc/typst), searchable_pdf и книги в PDF; в x86-сборке нет
+рендера PDF (pdfium собирается только под arm64-v8a и armeabi-v7a).
 
 Из исходников:
 

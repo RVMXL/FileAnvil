@@ -29,16 +29,15 @@ android {
     // Три APK по ABI собираются тремя вызовами gradle (-PfaAbis, см. выше) —
     // splits.abi в AGP несовместим с ndk.abiFilters, которые нужны Chaquopy.
 
-    chaquopy {
+            chaquopy {
         defaultConfig {
             version "3.11"
             buildPython "python3"
             // Чистый Python ставится из PyPI; пакеты с C-кодом — из
-            // собранных Chaquopy wheel (chaquo.com/maven). onnxruntime,
-            // PyMuPDF, cairosvg, pillow-heif/avif для Android нет —
-            // соответствующие функции приложения отключаются сами
-            // (engineManager: «автозагрузка не настроена», PDF: понятная
-            // ошибка ядра).
+            // собранных Chaquopy wheel (chaquo.com/pypi-13.1). onnxruntime,
+            // cairosvg, pillow-heif/avif для Android нет — соответствующие
+            // функции отключаются сами; PDF работает через pdfLite
+            // (pypdf + pypdfium2), OCR — через встроенный Tesseract (0.5.0).
             pip {
                 // Версии выбраны по наличию Android-wheel в репозитории
                 // Chaquopy (chaquo.com/pypi-13.1, cp311, все четыре ABI).
@@ -47,9 +46,15 @@ android {
                 install "cryptography==42.0.8"
                 install "cffi==1.17.1"
                 install "lxml==5.3.0"
-                install "pypdf==4.3.1"
+                install "pypdf==6.6.0"
                 install "openpyxl==3.1.5"
                 install "python-docx==1.1.2"
+                // PDF-рендер для pdfLite (0.5.0): Android-wheel есть только
+                // для arm64-v8a и armeabi-v7a — в x86-сборке не включаем,
+                // функции рендера там дают понятную ошибку.
+                if ((project.findProperty("faAbis") ?: "").toString() != "x86") {
+                    install "pypdfium2==5.15.2"
+                }
             }
         }
     }
@@ -63,4 +68,6 @@ android {
 
 dependencies {
     implementation 'androidx.activity:activity-ktx:1.9.3'
+    // OCR: Tesseract 5.x + Leptonica (JNI-обёртка), rus+eng tessdata в ассетах
+    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.9.0'
 }

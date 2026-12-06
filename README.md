@@ -148,10 +148,14 @@ bilingual (EN/RU) and checks for the WebView2 Runtime on the way.
 **Linux x64 / macOS (Apple Silicon, 0.4.0):** portable PyInstaller builds in
 `FileAnvil-<version>-linux64.tar.gz` / `FileAnvil-<version>-macos-arm64.zip` —
 unpack and run the `FileAnvil` binary inside (Linux: `sudo apt install
-libcairo2` for SVG input). Android (beta): `FileAnvil-<version>-<abi>.apk`
-(arm64-v8a / armeabi-v7a / x86) — the full interface over a local server;
-on Android, tables, images, subtitles and PDF protection work, while OCR,
-Pandoc/FFmpeg/typst and the rest of PDF operations are unavailable.
+libcairo2` for SVG input). Android (0.5.0): `FileAnvil-<version>-<abi>.apk`
+(arm64-v8a / armeabi-v7a / x86) — the full interface over a local server.
+Working on Android: scan/photo OCR (Tesseract, rus+eng embedded in the
+APK), PDF (merge, split, page delete/rotate, compression, PDF to images
+and back), images, tables, subtitles, PDF protection. Unavailable: media
+(FFmpeg), documents (Pandoc/typst), searchable_pdf and books to PDF; the
+x86 build has no PDF rendering (pdfium ships only for arm64-v8a and
+armeabi-v7a).
 
 From sources:
 

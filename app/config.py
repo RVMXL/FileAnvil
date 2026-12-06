@@ -45,16 +45,21 @@ config — общие константы и пути проекта FileAnvil.
             объединяются;
     0.4.0 — Спринт 5: выбор папки сохранения результата (по умолчанию
             рядом с исходником) и кроссплатформенность — сборки Linux/macOS
-            (PyInstaller) и Android APK (Chaquopy, 3 ABI).
+            (PyInstaller) и Android APK (Chaquopy, 3 ABI);
+    0.5.0 — Спринт 6: возможности Android — OCR сканов и фото через
+            встроенный Tesseract (rus+eng, tessdata в APK, без докачки),
+            PDF-операции через pdfLite (pypdf + pypdfium2: слияние,
+            диапазоны, удаление страниц, поворот, сжатие, PDF в картинки,
+            картинки в PDF).
 """
 import sys
 from pathlib import Path
 
 APP_NAME = "FileAnvil"
 
-# Текущая версия — Спринт 5, минор 0.4.0 (папка сохранения + другие платформы).
-APP_VERSION = "0.4.0"
-APP_SPRINT = 5
+# Текущая версия — Спринт 6, минор 0.5.0 (OCR и PDF на Android).
+APP_VERSION = "0.5.0"
+APP_SPRINT = 6
 
 if getattr(sys, "frozen", False):
     # Приложение упаковано PyInstaller: данные программы (bin/, models/,
