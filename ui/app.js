@@ -68,6 +68,7 @@ const I18N = {
     "mReady": "установлен",
     "mMissing": "не установлен",
     "mUnsupported": "автозагрузка для этой ОС не настроена — установите вручную",
+    "mNothing": "Устанавливать нечего: все нужные этой сборке модули уже встроены",
     "mVersion": "версия: {v}",
     "mSize": "размер: {s} МБ",
     "moduleDoneToast": "Модуль «{m}» установлен — продолжаем",
@@ -214,6 +215,7 @@ const I18N = {
     "mReady": "installed",
     "mMissing": "not installed",
     "mUnsupported": "auto-download is not configured for this OS — install manually",
+    "mNothing": "Nothing to install: every module this build needs is already built in",
     "mVersion": "version: {v}",
     "mSize": "size: {s} MB",
     "moduleDoneToast": "Module “{m}” installed — resuming",
@@ -456,6 +458,7 @@ const NEED_BY_CAT = { media: "ffmpeg", docs: "pandoc", ocr: "ocr_cyrillic" };
 
 let api = null;                 // pywebview.api | HttpApi | MockApi
 let APP_STATE = null;           // ответ get_state(): версия, модули, настройки
+let UNAVAILABLE = new Set();    // инструменты, недоступные на платформе (0.5.3)
 let MOCK = false;               // true — браузерный демо-режим
 
 const FALLBACK_ACCEPT = {
@@ -708,11 +711,20 @@ function moduleReady(key) {
   return !!(APP_STATE && APP_STATE.modules[key] && APP_STATE.modules[key].ready);
 }
 
+/* 0.5.3: инструменты, недоступные на платформе (движка нет и не будет —
+   ffmpeg/pandoc на Android), сервер присылает в get_state.unavailable_tools.
+   Их скрываем везде: плитки, подсказки, поиск. */
+function toolAvailable(id) {
+  return !!TOOLS[id] && !UNAVAILABLE.has(id);
+}
+
 function renderHome() {
   const host = $("#categories");
   host.innerHTML = "";
   for (const cat of CATEGORIES) {
-    const ids = Object.keys(TOOLS).filter((id) => TOOLS[id].cat === cat);
+    const ids = Object.keys(TOOLS).filter((id) =>
+      TOOLS[id].cat === cat && toolAvailable(id));
+    if (!ids.length) continue;         // категория целиком недоступна
     const section = document.createElement("div");
     section.className = "cat";
     const needKey = NEED_BY_CAT[cat];
@@ -770,7 +782,8 @@ function suggestFor(paths) {
   if (media) out.unshift("media-convert");
   if (docs) out.unshift("doc-convert");
   if (pdf) out.push("pdf-rotate", "pdf-delete-pages", "pdf-unprotect");
-  return [...new Set(out)].filter((id) => pathsFitTool(paths, id));
+  return [...new Set(out)].filter((id) =>
+    toolAvailable(id) && pathsFitTool(paths, id));
 }
 
 function PathExt(p) {
@@ -1192,8 +1205,13 @@ function renderModulesModal() {
   list.innerHTML = "";
   const modules = (APP_STATE && APP_STATE.modules) || {};
   let missing = 0;
+  let shown = 0;
   for (const key of Object.keys(modules)) {
     const m = modules[key];
+    // 0.5.3: модули, для которых нет сборки на этой платформе и которые
+    // не установлены, не показываем вовсе — «зачем кнопка, что не работает»
+    if (!m.ready && !m.platform_supported) continue;
+    shown += 1;
     const ui = moduleUiState[key] || {};
     const installing = ui.state === "installing";
     const li = document.createElement("li");
@@ -1231,6 +1249,12 @@ function renderModulesModal() {
         startModuleInstall(mod, Boolean(modules[mod] && modules[mod].ready));
       });
     }
+    list.appendChild(li);
+  }
+  if (shown === 0) {
+    const li = document.createElement("li");
+    li.className = "m-empty";
+    li.textContent = t("mNothing");
     list.appendChild(li);
   }
   const allBtn = $("#modules-install-all-btn");
@@ -1339,6 +1363,9 @@ async function refreshState() {
   try {
     APP_STATE = await api.get_state();
     $("#version-chip").textContent = "v" + APP_STATE.app.version;
+    UNAVAILABLE = new Set(APP_STATE.unavailable_tools || []);
+    renderHome();                      // плитки с учётом платформы
+    renderModulesModalIfOpen();
     if (APP_STATE.settings) {
       if (!localStorage.getItem("fa-theme")) applyTheme(APP_STATE.settings.theme);
       if (!localStorage.getItem("fa-locale")) applyLocale(APP_STATE.settings.locale);
@@ -1351,7 +1378,9 @@ async function refreshState() {
 
 function updateModulesPill() {
   const modules = (APP_STATE && APP_STATE.modules) || {};
-  const keys = Object.keys(modules);
+  // 0.5.3: считаем только модули, которые на этой платформе вообще есть
+  const keys = Object.keys(modules).filter((k) =>
+    modules[k].ready || modules[k].platform_supported);
   const readyCount = keys.filter((k) => modules[k].ready).length;
   const dot = $("#modules-pill-dot");
   dot.className = "dot " + (readyCount === keys.length ? "ok" : "warn");

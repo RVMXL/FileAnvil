@@ -57,15 +57,21 @@ config — общие константы и пути проекта FileAnvil.
             _serve_ui закрыт проверкой relative_to (CodeQL);
     0.5.2 — Спринт 6: path-injection закрыт окончательно — HTTP-путь
             служит только ключом словаря проиндексированных файлов ./ui
-            и не участвует в файловых операциях (CodeQL).
+            и не участвует в файловых операциях (CodeQL);
+    0.5.3 — Спринт 6: APK подписываются издательским ключом из секретов
+            репозитория — обновления Android ставятся поверх без удаления;
+            инструменты, недоступные на платформе (ffmpeg/pandoc на
+            Android), скрыты из интерфейса (get_state.unavailable_tools),
+            run_tool отказывает на прямые вызовы.
 """
 import sys
 from pathlib import Path
 
 APP_NAME = "FileAnvil"
 
-# Текущая версия — Спринт 6, патч 0.5.2 (CodeQL path-injection).
-APP_VERSION = "0.5.2"
+# Текущая версия — Спринт 6, минор 0.5.3 (подпись APK + платформенные
+# ограничения интерфейса).
+APP_VERSION = "0.5.3"
 APP_SPRINT = 6
 
 if getattr(sys, "frozen", False):

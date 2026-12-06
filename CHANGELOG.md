@@ -8,7 +8,24 @@ Fixes after a release go out immediately as the next patch version
 (0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.5.2 — Sprint 6 (current; CodeQL path-injection)
+## 0.5.3 — Sprint 6 (current; APK signing and platform limits)
+
+### Added
+- APKs are signed with the publisher key (PKCS12, RSA-2048, valid to
+  2056) stored in repository secrets — Android updates install over old
+  versions without uninstalling. The key (fileanvil-release.keystore) is
+  in ANDROID_KEYSTORE_BASE64/ANDROID_KEYSTORE_PASSWORD, alias in
+  ANDROID_KEY_ALIAS/ANDROID_KEY_PASSWORD.
+
+### Changed
+- Tools unavailable on the current platform are hidden from the
+  interface: get_state returns unavailable_tools (on Android — media-*
+  and doc-convert, no ffmpeg/pandoc builds exist), tiles and suggestions
+  filter them, the Modules dialog hides modules that cannot exist on the
+  platform. OCR is not hidden: on Android the built-in Tesseract works
+  without the module. run_tool refuses direct calls to hidden tools.
+
+## 0.5.2 — Sprint 6 (CodeQL path-injection)
 
 ### Security
 - CodeQL py/path-injection in _serve_ui is closed for good: at startup

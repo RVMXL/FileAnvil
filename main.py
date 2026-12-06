@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-main.py — точка входа FileAnvil (v0.5.2, Спринт 6: OCR и PDF на Android).
+main.py — точка входа FileAnvil (v0.5.3, Спринт 6: OCR и PDF на Android).
 
 Графический интерфейс (HTML/CSS/JS в ./ui, окно pywebview, мост bridge.Api):
 
@@ -188,7 +188,9 @@ def cmd_version(_args) -> int:
           "Android APK (Спринт 5), "
           "0.5.0 -> OCR и PDF на Android: Tesseract + pdfLite (Спринт 6), "
           "0.5.1 -> исправление интерфейса Android, CodeQL (Спринт 6), "
-          "0.5.2 -> path-injection закрыт словарём файлов ./ui (Спринт 6).")
+          "0.5.2 -> path-injection закрыт словарём файлов ./ui (Спринт 6), "
+          "0.5.3 -> подпись APK издательским ключом, скрытие недоступных "
+          "на платформе инструментов (Спринт 6).")
     return 0
 
 

@@ -81,6 +81,46 @@ from .engineManager import MODULES, PLATFORM, engine_manager
 
 log = logging.getLogger("bridge")
 
+# ------------------------------------------- платформенные ограничения (0.5.3) ---
+# Инструменты, которым нужен внешний движок (модуль из engineManager.MODULES).
+# Если на текущей платформе сборки движка нет (sources_for пуст) и модуль не
+# установлен, инструмент скрывается из интерфейса (get_state.unavailable_tools)
+# и run_tool отказывает — «зачем показывать то, что не работает».
+TOOL_REQUIRES: Dict[str, str] = {
+    "media-convert": "ffmpeg",
+    "media-trim": "ffmpeg",
+    "media-normalize": "ffmpeg",
+    "media-frames": "ffmpeg",
+    "media-slideshow": "ffmpeg",
+    "doc-convert": "pandoc",
+    "ocr-recognize": "ocr_cyrillic",
+}
+
+
+def _module_installable(key: str) -> bool:
+    """Движок уже работает или может быть скачан на текущей платформе."""
+    spec = MODULES.get(key)
+    if spec is None:
+        return True
+    return bool(spec.sources_for(PLATFORM)) or engine_manager.is_ready(key)
+
+
+def unavailable_tools() -> List[str]:
+    """
+    Инструменты, недоступные на текущей платформе (get_state.unavailable_tools;
+    тесты сверяют список с UI). Исключение: OCR-модуль (веса PaddleOCR для
+    десктопа) на Android не нужен — там работает встроенный в APK Tesseract
+    (coreConverter._tesseract_ocr, Спринт 6).
+    """
+    out: List[str] = []
+    for tool_id, dep in TOOL_REQUIRES.items():
+        if _module_installable(dep):
+            continue
+        if tool_id == "ocr-recognize" and PLATFORM == "android":
+            continue
+        out.append(tool_id)
+    return out
+
 # ------------------------------------------------------ группы расширений ---
 # Совпадают с возможностями ядра: PDF, изображения (core.READ_EXTENSIONS),
 # медиа (FFmpeg), документы (Pandoc, DOC_INPUT_EXTS), книги и документы
@@ -174,6 +214,9 @@ class Api:
         self._runs: Dict[str, dict] = {}
         self._settings = self._load_settings()
         self._installing: set = set()   # модули, установка которых уже идёт
+        # Инструменты, недоступные на этой платформе (0.5.3): get_state
+        # отдаёт их интерфейсу для скрытия, run_tool отказывает.
+        self._unavailable_tools = set(unavailable_tools())
         # Очередь событий для HTTP-моста (Android, 0.4.0): _emit кладёт сюда
         # все события, когда окно не подключено; main_android раздаёт их JS.
         import collections
@@ -261,6 +304,7 @@ class Api:
                     "sprint": config.APP_SPRINT},
             "platform": PLATFORM,
             "modules": engine_manager.status(),
+            "unavailable_tools": sorted(self._unavailable_tools),
             "settings": dict(self._settings),
             "accept": ACCEPT_GROUPS,
         }
@@ -413,6 +457,12 @@ class Api:
 
     def _run_worker(self, run_id: str, tool_id: str, params: dict) -> None:
         started = time.monotonic()
+        if tool_id in self._unavailable_tools:
+            # 0.5.3: интерфейс такие инструменты не показывает; отказ на
+            # случай прямого вызова API.
+            self._emit({"type": "tool:error", "run_id": run_id,
+                        "message": "Операция недоступна на этой платформе"})
+            return
         try:
             result = self._dispatch(tool_id, params, run_id)
         except NeedsModuleError as exc:

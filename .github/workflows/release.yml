@@ -312,7 +312,9 @@ jobs:
   # APK через Chaquopy (Python внутри обычного Android-приложения):
   # WebView + локальный HTTP-сервер (main_android.py) + SAF-выбор файлов.
   # Три APK по ABI, как договорились: arm64-v8a, armeabi-v7a, x86.
-  # Без подписи издателя (debug-ключ) — установка «из неизвестных источников».
+  # С 0.5.3 APK подписаны издательским ключом из секретов репозитория
+  # (ANDROID_KEYSTORE_BASE64/PASSWORD, ANDROID_KEY_ALIAS/KEY_PASSWORD) —
+  # обновления 0.5.x ставятся поверх, не требуя удаления старой версии.
   build-android:
     runs-on: ubuntu-latest
     steps:
@@ -348,6 +350,20 @@ jobs:
         run: |
           python -c "import os; from app import config; expected = os.environ['VERSION']; assert config.APP_VERSION == expected, 'app/config.py ' + config.APP_VERSION + ' != tag ' + expected; print('version OK:', expected)"
 
+      - name: Ключ подписи из секретов репозитория
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64" || { echo "нет секрета ANDROID_KEYSTORE_BASE64 — залей ключ подписи"; exit 1; }
+          test -n "$ANDROID_KEY_ALIAS" || { echo "нет секрета ANDROID_KEY_ALIAS"; exit 1; }
+          test -n "$ANDROID_KEYSTORE_PASSWORD" || { echo "нет секрета ANDROID_KEYSTORE_PASSWORD"; exit 1; }
+          test -n "$ANDROID_KEY_PASSWORD" || { echo "нет секрета ANDROID_KEY_PASSWORD"; exit 1; }
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/fileanvil-release.keystore"
+          echo "keystore развёрнут в $RUNNER_TEMP (алиас: $ANDROID_KEY_ALIAS)"
+
       - name: Собрать python-источники для APK
         run: |
           mkdir -p android/app/src/main/python
@@ -358,12 +374,36 @@ jobs:
           find android/app/src/main/python -name __pycache__ -type d -exec rm -rf {} + || true
 
       - name: Сборка APK (arm64-v8a, armeabi-v7a, x86 — по одному на вызов)
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           mkdir -p dist-apk
           for abi in arm64-v8a armeabi-v7a x86; do
             gradle -PappVersion="$VERSION" -PfaAbis="$abi" -p android assembleDebug --no-daemon
             cp android/app/build/outputs/apk/debug/app-debug.apk \
                "dist-apk/FileAnvil-$VERSION-$abi.apk"
+          done
+          # Подпись издательским ключом (0.5.3): zipalign + apksigner
+          # (debug-подпись gradle заменяется). build-tools есть в образе
+          # ubuntu-latest; на всякий случай — установка через sdkmanager.
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1 || true)"
+          if [ -z "$BT" ] || [ ! -x "$BT/apksigner" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;34.0.0" >/dev/null
+            BT="$ANDROID_HOME/build-tools/34.0.0"
+          fi
+          echo "build-tools: $BT"
+          for abi in arm64-v8a armeabi-v7a x86; do
+            f="dist-apk/FileAnvil-$VERSION-$abi.apk"
+            "$BT/zipalign" -f -p 4 "$f" "$f.aligned" && mv "$f.aligned" "$f"
+            "$BT/apksigner" sign \
+              --ks "$RUNNER_TEMP/fileanvil-release.keystore" \
+              --ks-key-alias "$ANDROID_KEY_ALIAS" \
+              --ks-pass "env:ANDROID_KEYSTORE_PASSWORD" \
+              --key-pass "env:ANDROID_KEY_PASSWORD" \
+              "$f"
+            "$BT/apksigner" verify "$f" && echo "подпись OK: $f"
           done
           ls -la dist-apk
 
