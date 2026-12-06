@@ -54,15 +54,18 @@ config — общие константы и пути проекта FileAnvil.
     0.5.1 — Спринт 6: исправление Android-интерфейса — styles.css/app.js
             не загружались (относительные ссылки при загрузке корня /),
             статика ./ui отдаётся и без префикса /ui/; path-injection в
-            _serve_ui закрыт проверкой relative_to (CodeQL).
+            _serve_ui закрыт проверкой relative_to (CodeQL);
+    0.5.2 — Спринт 6: path-injection закрыт окончательно — HTTP-путь
+            служит только ключом словаря проиндексированных файлов ./ui
+            и не участвует в файловых операциях (CodeQL).
 """
 import sys
 from pathlib import Path
 
 APP_NAME = "FileAnvil"
 
-# Текущая версия — Спринт 6, патч 0.5.1 (интерфейс Android + CodeQL).
-APP_VERSION = "0.5.1"
+# Текущая версия — Спринт 6, патч 0.5.2 (CodeQL path-injection).
+APP_VERSION = "0.5.2"
 APP_SPRINT = 6
 
 if getattr(sys, "frozen", False):

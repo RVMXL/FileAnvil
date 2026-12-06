@@ -40,6 +40,20 @@ log = logging.getLogger("main_android")
 
 _api = None           # единый Api для всего приложения
 _jni_bridge = None    # MainActivity через Chaquopy (лениво, только на Android)
+_ui_files = {}        # «имя в ./ui» -> путь (индекс строится один раз)
+
+
+def _load_ui_index() -> None:
+    """Индекс файлов интерфейса: имя -> путь (0.5.2).
+
+    HTTP-путь не участвует в файловых операциях — он только ключ словаря,
+    поэтому traversal и path-injection невозможны по построению
+    (CodeQL py/path-injection закрыт: tainted-данные не доходят до путей).
+    """
+    from app import config
+    for path in config.UI_DIR.rglob("*"):
+        if path.is_file():
+            _ui_files[path.relative_to(config.UI_DIR).as_posix()] = path
 
 
 def _bridge():
@@ -98,15 +112,10 @@ class _Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": f"нет маршрута: {path}"})
 
     def _serve_ui(self, name: str) -> None:
-        from app import config
-        root = config.UI_DIR.resolve()
-        target = (root / name).resolve()
-        try:
-            target.relative_to(root)                   # только внутри ./ui
-        except ValueError:
-            self._json(404, {"error": "файл не найден"})
-            return
-        if not target.is_file():
+        if not _ui_files:
+            _load_ui_index()
+        target = _ui_files.get(name)
+        if target is None or not target.is_file():
             self._json(404, {"error": "файл не найден"})
             return
         self._send(200, target.read_bytes(),

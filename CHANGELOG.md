@@ -8,7 +8,16 @@ Fixes after a release go out immediately as the next patch version
 (0.3.1, 0.3.2, …) — there is no "unreleased" backlog.
 Russian version: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## 0.5.1 — Sprint 6 (current; Android interface fix)
+## 0.5.2 — Sprint 6 (current; CodeQL path-injection)
+
+### Security
+- CodeQL py/path-injection in _serve_ui is closed for good: at startup
+  the server builds an index of ./ui files (name -> path) and the HTTP
+  path is only a dictionary key — tainted data never reaches file
+  operations. Server behavior is unchanged: same 200/404, including
+  serving static without the /ui/ prefix (the 0.5.1 fix).
+
+## 0.5.1 — Sprint 6 (Android interface fix)
 
 ### Fixed
 - On Android the interface rendered unstyled and scriptless: index.html
